@@ -2,18 +2,27 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>도로 위 참교육</title>
 <meta name="description" content="도로 위 민폐 운전자 10명을 만나 경적을 울리고, 말싸움을 견디고, 시원하게 참교육하는 3D 운전 게임. 설치 없이 브라우저에서 바로 합니다.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="도로 위 참교육">
 <meta property="og:description" content="민폐 운전자 10명을 참교육하는 3D 운전 게임. 마우스, 키보드, 휴대폰으로 바로 합니다.">
 <meta name="theme-color" content="#0c0e14">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="참교육">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff3b2f'/%3E%3Cpath d='M10 40v-8l8-3 6-10h18l8 10 6 3v8z' fill='%23fff'/%3E%3Cpath d='M26 23h7v7H22zM36 23h5l5 7H36z' fill='%23ff3b2f'/%3E%3Ccircle cx='20' cy='42' r='6' fill='%23141620'/%3E%3Ccircle cx='45' cy='42' r='6' fill='%23141620'/%3E%3C/svg%3E">
 <style>
   :root { --red: #ff3b2f; --amber: #ffc53d; --ink: #14161d; --panel: rgba(16, 19, 28, .82); --line: rgba(255, 255, 255, .14); }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0e14; color: #fff; font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; word-break: keep-all; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0e14; color: #fff; font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; user-select: none; -webkit-user-select: none; word-break: keep-all; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
+  :root { --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); }
+  #safe { position: fixed; visibility: hidden; pointer-events: none; padding: var(--st) var(--sr) var(--sb) var(--sl); }
+  #view, #hud, #hud * { touch-action: none; }
   #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   .hidden { display: none !important; }
   button { font: inherit; color: inherit; cursor: pointer; border: 0; }
@@ -21,7 +30,7 @@
 
   /* 위쪽 정보 */
   #hud { position: fixed; inset: 0; pointer-events: none; }
-  #top { position: absolute; top: max(12px, env(safe-area-inset-top)); left: 14px; right: 14px; display: grid; grid-template-columns: 1fr minmax(0, 440px) 1fr; gap: 14px; align-items: start; }
+  #top { position: absolute; top: max(12px, var(--st)); left: calc(14px + var(--sl)); right: calc(14px + var(--sr)); display: grid; grid-template-columns: 1fr minmax(0, 440px) 1fr; gap: 14px; align-items: start; }
   #stageTag { justify-self: start; background: var(--panel); border-radius: 12px; padding: 8px 14px; font-size: 14px; line-height: 1.35; max-width: 100%; }
   #stageTag b { display: block; font-size: 17px; }
   #stageTag span { opacity: .75; }
@@ -44,7 +53,7 @@
   #hint kbd, .keys kbd { font: inherit; background: #fff; color: #111; border-radius: 5px; padding: 0 7px; box-shadow: 0 2px 0 rgba(0, 0, 0, .35); margin: 0 1px; }
 
   /* 아래쪽 정보 */
-  #dash { position: absolute; left: 14px; bottom: max(14px, env(safe-area-inset-bottom)); background: var(--panel); border-radius: 14px; padding: 10px 16px 12px; width: 218px; }
+  #dash { position: absolute; left: calc(14px + var(--sl)); bottom: max(14px, env(safe-area-inset-bottom)); background: var(--panel); border-radius: 14px; padding: 10px 16px 12px; width: 218px; }
   #speed { font-size: 40px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   #speed small { font-size: 14px; font-weight: 600; opacity: .7; margin-left: 5px; }
   .mini { display: grid; grid-template-columns: 50px 1fr; gap: 8px; align-items: center; font-size: 13px; margin-top: 8px; }
@@ -62,10 +71,12 @@
   body[data-sub="small"] #sub { grid-template-columns: 1fr; padding: 4px 11px 5px; background: rgba(12, 14, 22, .5); } body[data-sub="small"] #sub canvas { display: none; } body[data-sub="small"] #sub p { font-size: 13px; } body[data-sub="small"] #sub b { display: none; }
   #name.talk::after, #talk::after { content: ""; display: inline-block; width: 16px; height: 5px; margin-left: 6px; vertical-align: middle; background: radial-gradient(circle, #fff 2px, transparent 2.4px) 0 50% / 5.4px 5px; animation: blinkTalk .8s steps(2) infinite; }
   #talk { position: absolute; left: 0; top: 0; background: rgba(20, 60, 120, .9); border-radius: 8px; padding: 1px 8px 3px 2px; font-size: 12px; } @keyframes blinkTalk { 50% { opacity: .35; } }
-  #toast { position: absolute; left: 50%; top: 42%; transform: translateX(-50%); margin-left: -30vw; background: var(--panel); border-radius: 10px; padding: 8px 16px; font-weight: 700; font-size: 16px; white-space: nowrap; }
+  #toast.wide { margin-left: 0; white-space: normal; width: max-content; max-width: 88vw; text-align: center; background: rgba(16, 19, 28, .96); }
+  #toast { position: fixed; pointer-events: none; z-index: 5; left: 50%; top: 42%; transform: translateX(-50%); margin-left: -30vw; background: var(--panel); border-radius: 10px; padding: 8px 16px; font-weight: 700; font-size: 16px; white-space: nowrap; }
   #aim { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 2px solid rgba(160, 220, 255, .9); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
   #guide { position: absolute; right: 14px; bottom: 14px; width: 218px; background: var(--panel); border-radius: 12px; padding: 9px 13px; font-size: 12.5px; line-height: 1.65; } #guide b { color: var(--amber); }
   #mirrorBtn { position: absolute; right: 12px; bottom: 188px; pointer-events: auto; background: rgba(255, 255, 255, .9); color: #14161d; border-radius: 14px; padding: 12px 16px; font-weight: 800; font-size: 15px; }
+  #mirrorBtn { min-height: 52px; }
   body.mouse #view { cursor: crosshair; } body.fp #view { cursor: none; }
   #name { position: absolute; left: 0; top: 0; background: rgba(170, 20, 14, .92); border-radius: 8px; padding: 3px 10px; font-size: 14px; font-weight: 700; white-space: nowrap; will-change: transform; }
   #far { position: absolute; left: 0; top: 0; background: var(--red); border-radius: 20px; padding: 5px 12px; font-weight: 700; font-size: 14px; white-space: nowrap; }
@@ -74,28 +85,40 @@
   #banner.go { animation: slam 1.7s cubic-bezier(.2, 1.4, .4, 1) both; }
   @keyframes slam { 0% { opacity: 0; transform: scale(2.6) rotate(-5deg); } 14% { opacity: 1; transform: scale(1) rotate(-3deg); } 78% { opacity: 1; transform: scale(1.03) rotate(-3deg); } 100% { opacity: 0; transform: scale(1.1) rotate(-3deg); } }
 
-  /* 터치 버튼 */
-  #touch { position: absolute; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom)); display: none; justify-content: space-between; align-items: flex-end; padding: 0 12px; }
-  #touch > div { display: grid; gap: 9px; pointer-events: auto; grid-template-columns: repeat(2, auto); }
-  #touch button { width: 68px; height: 68px; border-radius: 18px; background: rgba(20, 24, 36, .72); border: 2px solid rgba(255, 255, 255, .3); font-size: 16px; font-weight: 800; touch-action: none; }
-  #touch button.on { background: rgba(255, 255, 255, .42); }
-  #touch .horn { background: rgba(255, 190, 40, .88); color: #221800; } #touch .boost { background: rgba(38, 120, 255, .85); }
-  body.touch #touch { display: flex; }
-  .touchOnly { display: none; } body.touch .touchOnly { display: block; } body.touch .keyOnly { display: none; }
-  body.touch #dash { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 168px); }
+  /* 터치 조작: 왼쪽은 조향, 오른쪽은 페달. 왼손잡이는 서로 바꾼다. */
+  #touch { position: absolute; inset: 0; display: none; }
+  body.touch #touch { display: block; }
+  #steer { position: absolute; left: 0; bottom: 0; } #pedals { position: absolute; right: calc(12px + var(--sr)); bottom: calc(14px + var(--sb)); display: grid; grid-template-columns: auto auto; gap: 9px; align-items: end; justify-items: end; }
+  body.lefty #steer { left: auto; right: 0; } body.lefty #pedals { right: auto; left: calc(12px + var(--sl)); justify-items: end; direction: rtl; }
+  #touch button { pointer-events: auto; width: 70px; height: 70px; border-radius: 20px; background: rgba(20, 24, 36, .72); border: 2px solid rgba(255, 255, 255, .3); font-size: 16px; font-weight: 800; padding: 0; direction: ltr; }
+  #touch button.on { background: rgba(255, 255, 255, .5); transform: scale(.95); }
+  #pedals .horn { background: rgba(255, 190, 40, .88); color: #221800; } #pedals .boost { background: rgba(38, 120, 255, .85); } #pedals .accel { background: rgba(30, 150, 74, .85); width: 86px; height: 86px; }
+  body.gas #pedals .accel { display: none; } body.gas #pedals .horn { grid-column: 1 / -1; } body.gas #pedals .boost { width: 86px; height: 86px; } body.gas #pedals .brake { width: 74px; height: 74px; }
+  #slide { position: relative; pointer-events: auto; width: calc(min(52vw, 250px) + var(--sl)); height: calc(196px + var(--sb)); }
+  body.lefty #slide { width: calc(min(52vw, 250px) + var(--sr)); }
+  #base { position: absolute; left: calc(50% + var(--sl) / 2); top: 96px; width: 156px; height: 60px; margin: -30px 0 0 -78px; border-radius: 30px; background: rgba(20, 24, 36, .5); border: 2px solid rgba(255, 255, 255, .34); pointer-events: none; font-style: normal; }
+  body.lefty #base { left: calc(50% - var(--sr) / 2); } #base.live { background: rgba(20, 24, 36, .72); border-color: rgba(255, 255, 255, .7); }
+  #base::before, #base::after { content: "◀"; position: absolute; top: 17px; left: 9px; font-size: 15px; opacity: .75; } #base::after { content: "▶"; left: auto; right: 9px; }
+  #knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: rgba(255, 255, 255, .88); box-shadow: 0 3px 10px rgba(0, 0, 0, .45); } #base.brake #knob { background: #ff6a52; } #base.boost #knob { background: #5fb0ff; }
+  #slide span { position: absolute; left: var(--sl); right: 0; top: 134px; text-align: center; font-size: 12px; font-weight: 700; line-height: 1.35; text-shadow: 0 1px 3px #000; pointer-events: none; transition: opacity .6s; } #slide.used span { opacity: 0; } body.lefty #slide span { left: 0; right: var(--sr); }
+  #lr { display: none; gap: 10px; pointer-events: auto; padding: 14px 10px calc(14px + var(--sb)) calc(12px + var(--sl)); } #lr button { width: 76px; height: 86px; font-size: 24px; } body.lefty #lr { padding: 14px calc(12px + var(--sr)) calc(14px + var(--sb)) 10px; }
+  #btnCenter { display: none; margin: 0 12px calc(14px + var(--sb)) calc(12px + var(--sl)); } #touch #btnCenter { width: auto; height: 56px; padding: 0 15px; font-size: 14px; } body.lefty #btnCenter { margin: 0 calc(12px + var(--sr)) calc(14px + var(--sb)) 12px; }
+  body[data-ctrl="buttons"] #slide, body[data-ctrl="tilt"] #slide { display: none; } body[data-ctrl="buttons"] #lr { display: flex; } body[data-ctrl="tilt"] #btnCenter { display: block; }
+  .touchOnly { display: none; } body.touch .touchOnly { display: block; } body.touch .keyOnly { display: none; } .touchSets { display: none; } body.touch .touchSets { display: flex; }
+  body.touch #sub { pointer-events: auto; z-index: 2; } body.touch.fight #sub { pointer-events: none; }
 
   /* 카드 화면 */
-  .screen { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; overflow: auto; touch-action: pan-y; }
+  .screen { position: fixed; inset: 0; display: grid; place-items: center; padding: calc(16px + var(--st)) calc(16px + var(--sr)) calc(16px + var(--sb)) calc(16px + var(--sl)); overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y pinch-zoom; }
   .card { background: rgba(15, 18, 27, .94); border-radius: 20px; padding: 26px 28px; width: min(560px, 100%); box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
   .card h2 { margin: 0 0 4px; font-size: 30px; line-height: 1.2; } .card .sub { color: #ffc53d; font-weight: 700; margin: 0 0 14px; }
   .card p { font-size: 18px; line-height: 1.6; margin: 0 0 8px; }
   .main { background: var(--red); border-radius: 13px; padding: 14px 24px; font-size: 19px; font-weight: 800; }
   .main:hover { background: #ff574c; } .ghost { background: rgba(255, 255, 255, .13); border-radius: 13px; padding: 14px 20px; font-size: 17px; font-weight: 700; } .ghost:hover { background: rgba(255, 255, 255, .22); }
   .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-  #intro { place-items: end center; padding-bottom: max(5vh, 20px); pointer-events: auto; }
+  #intro { place-items: end center; padding-bottom: calc(max(5vh, 20px) + var(--sb)); pointer-events: auto; }
   #intro .card { display: grid; grid-template-columns: 112px 1fr; gap: 4px 20px; } #intro canvas { width: 112px; height: 112px; border-radius: 16px; grid-row: span 2; }
   #introText { min-height: 5.4em; grid-column: 2; } #introText p { margin: 0 0 4px; } #intro .row { grid-column: 1 / -1; margin-top: 8px; justify-content: flex-end; }
-  #menu { background: linear-gradient(90deg, rgba(8, 10, 18, .88), rgba(8, 10, 18, .45) 60%, rgba(8, 10, 18, .15)); place-items: center start; padding: 24px clamp(16px, 5vw, 80px); }
+  #menu { background: linear-gradient(90deg, rgba(8, 10, 18, .88), rgba(8, 10, 18, .45) 60%, rgba(8, 10, 18, .15)); place-items: center start; padding: calc(24px + var(--st)) calc(clamp(16px, 5vw, 80px) + var(--sr)) calc(24px + var(--sb)) calc(clamp(16px, 5vw, 80px) + var(--sl)); }
   #menu .inner { width: min(640px, 100%); }
   #menu h1 { font-size: clamp(46px, 9vw, 92px); line-height: 1; margin: 0 0 12px; font-weight: 900; letter-spacing: -.03em; text-shadow: 0 5px 0 #b3170d; }
   #menu .lead { font-size: 18px; line-height: 1.55; margin: 0 0 18px; opacity: .92; }
@@ -106,7 +129,8 @@
   .credit { font-size: 13px; line-height: 1.5; margin: 14px 0 0; opacity: .85; }
   .sets { margin-top: 12px; } .sets .ghost { padding: 8px 13px; font-size: 14px; border-radius: 10px; } .keys b { color: var(--amber); margin-right: 4px; }
   .keys { font-size: 14px; line-height: 2; margin: 16px 0 0; opacity: .92; }
-  #fail { place-items: end center; padding-bottom: max(8vh, 20px); }
+  #fail { place-items: end center; padding-bottom: calc(max(8vh, 20px) + var(--sb)); }
+  .warnLight { font-size: 14px; line-height: 1.5; margin: 12px 0 0; color: #ffd98a; } #installHelp { background: rgba(255, 255, 255, .1); border-radius: 11px; padding: 10px 14px; font-size: 15px; line-height: 1.5; margin: 10px 0 0; } #btnInstall { border: 2px solid rgba(255, 255, 255, .38); padding: 12px 20px; }
   #result .card { width: min(620px, 100%); } .head { display: grid; grid-template-columns: 104px 1fr auto; gap: 16px; align-items: center; margin-bottom: 12px; } .head canvas { width: 104px; height: 104px; border-radius: 16px; }
   #grade { font-size: 92px; font-weight: 900; line-height: .9; color: #ffd84a; } .news { background: #b3170d; border-radius: 9px; padding: 9px 13px; font-weight: 700; font-size: 16px; line-height: 1.4; margin: 12px 0; }
   table { width: 100%; border-collapse: collapse; font-size: 15px; } td { padding: 3px 0; } td:last-child { text-align: right; font-variant-numeric: tabular-nums; } tr.sum td { border-top: 1px solid var(--line); font-size: 19px; font-weight: 800; padding-top: 7px; }
@@ -122,9 +146,22 @@
     #stages { gap: 6px; } #stages canvas { width: 44px; height: 44px; } #stages button { font-size: 11px; } #menu { place-items: start; } #menu .lead { font-size: 16px; }
   }
   @media (max-height: 560px) {
-    #touch button { width: 58px; height: 52px; font-size: 14px; } body.touch #dash { bottom: max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); }
     #stages { grid-template-columns: repeat(10, 1fr); } #stages canvas { width: 36px; height: 36px; } #stages button { font-size: 10px; } #menu h1 { font-size: 40px; } #menu .lead { font-size: 14px; margin-bottom: 8px; }
   }
+
+  /* 휴대폰: 누르는 곳은 48px 이상 */
+  body.touch #tools button { width: 48px; height: 48px; } body.touch #tools { gap: 6px; } body.touch #btnSub { display: none; } body.touch .sets .ghost, body.touch .row button { min-height: 48px; }
+  body.touch #stageTag { min-width: 0; overflow: hidden; } body.touch #stageTag b, body.touch #stageTag span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.touch #dash { bottom: calc(196px + var(--sb)); } body.touch.lefty #dash { left: auto; right: calc(14px + var(--sr)); } body.touch #mirrorBtn { right: calc(12px + var(--sr)); bottom: calc(204px + var(--sb)); } body.touch.lefty #mirrorBtn { right: auto; left: calc(12px + var(--sl)); }
+  /* 가로로 든 화면: 위에 정보, 양끝 아래에 버튼, 자막은 두 엄지 사이 맨 아래 */
+  body.land #top { top: max(8px, var(--st)); left: calc(10px + var(--sl)); right: calc(10px + var(--sr)); grid-template-columns: minmax(130px, 1fr) minmax(0, 380px) minmax(156px, 1fr); gap: 10px; }
+  body.land #gauges { grid-column: 2; grid-row: 1; gap: 4px; } body.land #gauges.hot .rage { display: none; } body.land .gauge { padding: 4px 10px; font-size: 13px; } body.land #hint { font-size: 14px; padding: 5px 11px; } body.land #stageTag { padding: 5px 11px; font-size: 12px; } body.land #stageTag b { font-size: 15px; }
+  body.land #dash { top: calc(max(8px, var(--st)) + 54px); bottom: auto; left: calc(10px + var(--sl)); width: 128px; padding: 6px 11px 8px; } body.land.lefty #dash { left: calc(10px + var(--sl)); right: auto; } body.land #speed { font-size: 24px; } body.land #speed small { font-size: 11px; } body.land .mini { grid-template-columns: 40px 1fr; font-size: 11px; margin-top: 4px; gap: 5px; }
+  body.land #sub { left: calc(184px + var(--sl)); right: calc(184px + var(--sr)); bottom: calc(8px + var(--sb)); max-width: calc(100vw - 368px - var(--sl) - var(--sr)); grid-template-columns: 34px 1fr; gap: 8px; padding: 4px 11px 5px 5px; } body.land #sub canvas { width: 34px; height: 34px; } body.land #sub p { font-size: 14px; line-height: 1.25; -webkit-line-clamp: 3; } body.land #sub b { font-size: 11px; } body.land[data-sub="small"] #sub { grid-template-columns: 1fr; padding-left: 11px; }
+  body.land #banner { margin-top: 96px; } body.land #slide { width: calc(min(38vw, 300px) + var(--sl)); height: calc(min(54vh, 230px) + var(--sb)); } body.land.lefty #slide { width: calc(min(38vw, 300px) + var(--sr)); } body.land #base { left: calc(var(--sl) + 96px); top: auto; bottom: calc(44px + var(--sb)); margin: 0 0 -30px -78px; } body.land #base.live { bottom: auto; margin: -30px 0 0 -78px; } body.land.lefty #base { left: calc(100% - var(--sr) - 96px); }
+  body.land #slide span { left: calc(var(--sl) + 12px); right: auto; width: 168px; top: auto; bottom: calc(80px + var(--sb)); } body.land.lefty #slide span { left: auto; right: calc(var(--sr) + 12px); }
+  body.land #mirrorBtn { bottom: calc(190px + var(--sb)); } body.land.lefty #mirrorBtn { bottom: calc(183px + var(--sb)); }
+  body.land #stages { grid-template-columns: repeat(5, 1fr); } body.land #stages button { font-size: 12px; } body.land .card { padding: 14px 18px; } body.land .card h2 { font-size: 22px; } body.land .card p { font-size: 15px; line-height: 1.5; } body.land #introText { min-height: 4.6em; }
 </style>
 </head>
 <body>
@@ -152,7 +189,6 @@
   <div id="banner">참교육 시작!</div>
   <div id="sub" class="hidden"><canvas width="96" height="96"></canvas><div><b></b><p></p></div></div>
   <div id="aim" class="hidden"></div>
-  <div id="toast" class="hidden"></div>
   <div id="guide" class="hidden"><b>마우스</b> 움직여 방향, 왼쪽 가속, 오른쪽 감속, 휠 위로 부스터, 휠 클릭 경적<br><b>키보드</b> WASD 운전, Space 부스터, H 경적<br><b>V</b> 시점 &nbsp;<b>T</b> 자막 &nbsp;<b>N</b> 거울 꺾기</div>
   <div id="dash">
     <div id="speed"><span id="kmh">0</span><small>km/h</small></div>
@@ -160,23 +196,33 @@
     <div class="mini"><span>부스터</span><i><u id="boostBar"></u></i></div>
   </div>
   <div id="touch">
-    <div><button data-k="left" aria-label="왼쪽">◀</button><button data-k="right" aria-label="오른쪽">▶</button></div>
-    <div><button data-k="horn" class="horn">경적</button><button data-k="boost" class="boost">부스터</button><button data-k="brake">감속</button><button data-k="accel">가속</button></div>
+    <div id="steer">
+      <div id="slide"><i id="base"><u id="knob"></u></i><span>엄지를 대고 좌우로 밀기<br>아래로 감속, 위로 부스터</span></div>
+      <div id="lr"><button data-k="left" aria-label="왼쪽">◀</button><button data-k="right" aria-label="오른쪽">▶</button></div>
+      <button id="btnCenter">각도 다시 맞추기</button>
+    </div>
+    <div id="pedals"><button data-k="horn" class="horn">경적</button><button data-k="boost" class="boost">부스터</button><button data-k="brake" class="brake">감속</button><button data-k="accel" class="accel">가속</button></div>
   </div>
   <button id="mirrorBtn" class="hidden">거울 꺾기</button>
 </div>
+
+<div id="safe"></div>
+<div id="toast" class="hidden" role="status"></div>
 
 <div id="menu" class="screen hidden">
   <div class="inner">
     <h1>도로 위<br>참교육</h1>
     <p class="lead">월요일 첫 출근부터 금요일 밤까지, 도로 위 민폐 운전자 10명.<br>경적을 울리고, 말싸움을 견디고, 분노가 가득 차면 들이받으세요.</p>
-    <div class="row" style="margin-top:0"><button class="main" id="btnStart">시작하기</button></div>
+    <div class="row" style="margin-top:0"><button class="main" id="btnStart">시작하기</button><button class="ghost hidden" id="btnInstall">앱으로 설치</button></div>
+    <p id="installHelp" class="hidden"></p>
+    <p class="warnLight">밝은 빛이 나오는 장면이 있습니다. 눈이 불편하면 아래에서 '눈부심 약하게'를 켜 주세요.</p>
     <div id="stages"></div>
-    <p class="keys touchOnly">화면 아래 버튼으로 운전하고, 화면을 누르면 대사가 넘어갑니다.</p>
+    <p class="keys touchOnly">왼쪽 엄지로 방향, 오른쪽 엄지로 부스터·감속·경적. 싸울 때 가속은 자동입니다. 자막이나 빈 화면을 누르면 대사가 넘어갑니다.</p>
     <p class="keys keyOnly"><b>마우스</b> 움직여 방향 잡기 &nbsp; <kbd>왼쪽</kbd> 가속 &nbsp; <kbd>오른쪽</kbd> 감속 &nbsp; <kbd>휠 위로</kbd> 부스터 &nbsp; <kbd>휠 클릭</kbd> 경적<br>
       <b>키보드</b> <kbd>WASD</kbd> 또는 방향키 운전 &nbsp; <kbd>Space</kbd> 부스터 &nbsp; <kbd>H</kbd> 경적 &nbsp; <kbd>Enter</kbd> 대사 넘기기<br>
       <b>함께 쓰는 키</b> <kbd>V</kbd> 시점 &nbsp; <kbd>T</kbd> 자막 &nbsp; <kbd>N</kbd> 거울 꺾기 &nbsp; <kbd>R</kbd> 다시 하기 &nbsp; <kbd>P</kbd> 일시정지 &nbsp; <kbd>M</kbd> 소리</p>
-    <div class="row sets"><button class="ghost" data-set="view"></button><button class="ghost" data-set="sub"></button><button class="ghost" data-set="soft"></button></div>
+    <div class="row sets"><button class="ghost" data-set="view"></button><button class="ghost" data-set="sub"></button><button class="ghost" data-set="q"></button><button class="ghost" data-set="full"></button><button class="ghost" data-set="soft"></button></div>
+<div class="row sets touchSets"><button class="ghost" data-set="ctrl"></button><button class="ghost" data-set="gas"></button><button class="ghost" data-set="lefty"></button><button class="ghost" data-set="vib"></button></div>
     <p class="credit">캐릭터 음성은 AI로 생성했습니다 (Supertonic 3). 등장인물과 도로는 모두 가상이며, 실제 도로에서는 안전운전하세요.</p>
   </div>
 </div>
@@ -200,18 +246,20 @@
 
 <div id="pause" class="screen hidden"><div class="card"><h2>일시정지</h2><p>잠깐 숨을 고르세요. 상대는 아직 거기 있습니다.</p>
   <p class="keys keyOnly" style="margin:0"><b>마우스</b> 방향, <kbd>왼쪽</kbd> 가속, <kbd>오른쪽</kbd> 감속, <kbd>휠 위로</kbd> 부스터, <kbd>휠 클릭</kbd> 경적<br><b>키보드</b> <kbd>WASD</kbd> 운전, <kbd>Space</kbd> 부스터, <kbd>H</kbd> 경적<br><kbd>V</kbd> 시점 <kbd>T</kbd> 자막 <kbd>N</kbd> 거울 꺾기</p>
-  <div class="row sets"><button class="ghost" data-set="view"></button><button class="ghost" data-set="sub"></button><button class="ghost" data-set="soft"></button></div>
+  <div class="row sets"><button class="ghost" data-set="view"></button><button class="ghost" data-set="sub"></button><button class="ghost" data-set="q"></button><button class="ghost" data-set="full"></button><button class="ghost" data-set="soft"></button></div>
+<div class="row sets touchSets"><button class="ghost" data-set="ctrl"></button><button class="ghost" data-set="gas"></button><button class="ghost" data-set="lefty"></button><button class="ghost" data-set="vib"></button></div>
   <div class="row"><button class="main" id="btnResume">계속하기</button><button class="ghost" id="btnRestart">이 스테이지 처음부터</button><button class="ghost" id="btnMenu4">처음 화면</button></div></div></div>
 
 <div id="ending" class="screen hidden"><div class="card"><p class="sub" style="margin:0">모든 참교육 완료</p><h2>그리고 월요일</h2><div id="endText" style="margin-top:14px"></div>
   <div class="row"><button class="main" id="btnMenu5">처음 화면으로</button></div></div></div>
 
-<div id="error" class="screen hidden"><div class="card"><h2>3D 화면을 켤 수 없어요</h2><p id="errText">이 브라우저에서 WebGL2를 쓸 수 없습니다. 최신 크롬이나 엣지에서 열고, 브라우저 설정의 '그래픽 가속 사용'이 켜져 있는지 확인해 주세요.</p></div></div>
+<div id="error" class="screen hidden"><div class="card"><h2>3D 화면을 켤 수 없어요</h2><p id="errText">이 브라우저에서 WebGL2를 쓸 수 없습니다. 최신 크롬이나 엣지에서 열고, 브라우저 설정의 '그래픽 가속 사용'이 켜져 있는지 확인해 주세요.</p><div class="row"><button class="main" id="btnReload">다시 열기</button></div></div></div>
 
-<script src="stories.js?v=2"></script>
-<script src="voices.js?v=2" onerror="window.VOICES = {}"></script>
-<script src="sim.js?v=2"></script>
-<script src="render.js?v=2"></script>
-<script src="main.js?v=2"></script>
+<script src="stories.js?v=3"></script>
+<script src="voices.js?v=3" onerror="window.VOICES = {}"></script>
+<script src="sim.js?v=3"></script>
+<script src="render.js?v=3"></script>
+<script src="main.js?v=3"></script>
+<script src="pwa.js?v=3"></script>
 </body>
 </html>

@@ -5,19 +5,22 @@
   const show = (id, on) => $(id).classList.toggle("hidden", !on);
   const setText = (el, t) => { if (el._t !== t) { el._t = t; el.textContent = t; } };
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-  function fatal(msg) { if (msg) $("errText").textContent = msg; show("error", true); show("menu", false); show("hud", false); }
+  let dead = false; const onDead = [];                           // 더 진행할 수 없을 때 소리와 진행을 멈추는 일들
+  function fatal(msg) { if (msg) $("errText").textContent = msg; dead = true; for (const f of onDead) { try { f(); } catch (e) { console.error(e); } } for (const id of ["menu", "hud", "intro", "result", "fail", "pause", "ending", "toast"]) show(id, false); show("error", true); }
+  $("btnReload").addEventListener("click", () => location.reload());
 
   if (!window.STORIES || !window.STORIES.length) { fatal("이야기 파일(stories.js)을 읽지 못했습니다. game 폴더의 파일이 모두 함께 있는지 확인해 주세요."); return; }
   let R = null;
   try { R = window.Render.create($("view")); } catch (e) { console.error(e); }
   if (!R) { fatal(); return; }
-  const sim = window.Sim.create(window.STORIES), S = sim.state, DT = window.Sim.DT;
+  const Sim = window.Sim, sim = Sim.create(window.STORIES), S = sim.state, DT = Sim.DT;
   const gang = () => S.behavior === "gang";
 
   // ------------------------------------------------------------------ 저장 (실패해도 게임은 동작)
-  const KEY = "road-lesson-v1"; let save = { grades: {}, best: {}, muted: false, sub: "normal", view: "top", soft: false };
+  const KEY = "road-lesson-v1"; let save = { grades: {}, best: {}, muted: false, sub: "normal", view: "top", soft: false, ctrl: "slide", gas: true, lefty: false, vib: true, q: "auto" };
   // 예전 기록에 없는 설정은 기본값으로 채운다.
-  try { const d = JSON.parse(localStorage.getItem(KEY) || "null"); if (d && typeof d === "object") save = { grades: d.grades || {}, best: d.best || {}, muted: !!d.muted, sub: ["normal", "small", "off"].includes(d.sub) ? d.sub : "normal", view: d.view === "first" ? "first" : "top", soft: d.soft === true }; } catch (e) { /* 저장을 못 쓰는 환경 */ }
+  const plain = (o) => (o && typeof o === "object" && !Array.isArray(o) ? o : {});
+  try { const d = JSON.parse(localStorage.getItem(KEY) || "null"); if (d && typeof d === "object") save = { grades: plain(d.grades), best: plain(d.best), muted: !!d.muted, sub: ["normal", "small", "off"].includes(d.sub) ? d.sub : "normal", view: d.view === "first" ? "first" : "top", soft: d.soft === true, ctrl: ["slide", "buttons", "tilt"].includes(d.ctrl) ? d.ctrl : "slide", gas: d.gas !== false, lefty: d.lefty === true, vib: d.vib !== false, q: ["auto", "high", "mid", "low"].includes(d.q) ? d.q : "auto" }; } catch (e) { /* 저장을 못 쓰는 환경 */ }
   const store = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* 무시 */ } };
 
   // ------------------------------------------------------------------ 얼굴 그림
@@ -85,7 +88,8 @@
   const Snd = (() => {
     let ac = null, out, bed, fxg, dst, duckOn = false, eng, noiseBuf, wind, rain, beatT = 0, beat = 0, hornG = null;
     function start() {
-      if (ac) { if (ac.state === "suspended" && !document.hidden) ac.resume().catch(() => {}); return; }
+      if (dead) return;
+      if (ac) { if (ac.state !== "running" && ac.state !== "closed" && !document.hidden) ac.resume().catch(() => {}); return; }
       const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
       try {
         ac = new A(); out = ac.createGain(); out.gain.value = save.muted ? 0 : 0.8; const comp = ac.createDynamicsCompressor(); out.connect(comp); comp.connect(ac.destination); bed = ac.createGain(); fxg = ac.createGain(); bed.connect(out); fxg.connect(out); dst = fxg; duckOn = false;
@@ -137,29 +141,42 @@
       }
     }
     function duck(on) { if (!ac || on === duckOn) return; duckOn = on; bed.gain.setTargetAtTime(on ? 0.16 : 1, ac.currentTime, on ? 0.04 : 0.18); fxg.gain.setTargetAtTime(on ? 0.5 : 1, ac.currentTime, on ? 0.04 : 0.18); }
-    return { start, update, duck, levels: () => (ac ? { bed: +bed.gain.value.toFixed(3), fx: +fxg.gain.value.toFixed(3), state: ac.state } : null), play: (e) => { if (ac && ev[e.type]) ev[e.type](e); }, mute(m) { if (ac) out.gain.setTargetAtTime(m ? 0 : 0.8, ac.currentTime, 0.02); }, suspend(h) { if (ac) (h ? ac.suspend() : ac.resume()).catch(() => {}); } };
+    return { start, update, duck, levels: () => (ac ? { bed: +bed.gain.value.toFixed(3), fx: +fxg.gain.value.toFixed(3), state: ac.state } : null), play: (e) => { if (ac && ev[e.type]) ev[e.type](e); }, mute(m) { if (ac) out.gain.setTargetAtTime(m ? 0 : 0.8, ac.currentTime, 0.02); }, suspend(h) { if (ac && (h || !dead)) (h ? ac.suspend() : ac.resume()).catch(() => {}); } };
   })();
 
   // ------------------------------------------------------------------ 음성 (파일이 없거나 재생에 실패해도 게임은 그대로 진행)
   const Voice = (() => {
-    const list = () => window.VOICES || {}, cache = new Map(); let cur = null, curKey = "", held = false;
-    function get(key) {
-      const v = list()[key]; if (!v || !v.src || typeof Audio === "undefined") return null;
-      let a = cache.get(key); if (a) { cache.delete(key); cache.set(key, a); return a.bad ? null : a; }
-      a = new Audio(); a.preload = "auto"; a.addEventListener("error", () => { a.bad = true; if (cur === a) stop(); }); a.addEventListener("ended", () => { if (cur === a) { cur = null; curKey = ""; } }); a.src = v.src;
-      cache.set(key, a); if (cache.size > 10) for (const [k, o] of cache) { if (o !== cur && k !== key) { cache.delete(k); break; } }
-      return a;
+    // 소리는 하나의 Audio로만 낸다. 아이폰은 화면을 누른 순간에 재생해 본 Audio만 나중에 스스로 소리를 낼 수 있다. warm은 미리 받아 두기만 한다.
+    const list = () => window.VOICES || {}, warm = new Map(), bad = new Set(), able = typeof Audio !== "undefined", el = able ? new Audio() : null;
+    let cur = null, held = false, open = false, turn = 0;         // cur = 지금 말하는 대사 { key, e }
+    const silent = () => { const n = 800, b = new Uint8Array(44 + n), v = new DataView(b.buffer), w = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); }; w(0, "RIFF"); v.setUint32(4, 36 + n, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, "data"); v.setUint32(40, n, true); b.fill(128, 44); return "data:audio/wav;base64," + btoa(String.fromCharCode(...b)); };
+    if (el) {
+      el.preload = "auto";
+      el.addEventListener("ended", () => { if (cur && !held) cur = null; });
+      el.addEventListener("error", () => { if (cur) { bad.add(cur.key); fail(); } });
     }
-    function stop() { const a = cur; cur = null; curKey = ""; held = false; if (a) { try { a.pause(); a.currentTime = 0; } catch (e) { /* 무시 */ } } }
-    function go(a) { try { const p = a.play(); if (p && p.catch) p.catch(() => { if (cur === a && !held) stop(); }); } catch (e) { stop(); } }
-    function play(key) {
-      stop(); const a = get(key); if (!a) return false;
-      cur = a; curKey = key; a.muted = save.muted; a.volume = 1; try { a.currentTime = 0; } catch (e) { /* 아직 읽는 중 */ }
-      if (paused || document.hidden) held = true; else go(a);
+    window.addEventListener("online", () => bad.clear());   // 인터넷이 끊겨 실패한 음성은 다시 시도한다
+    function fail() { const c = cur; stop(); if (c && c.e && S.line && S.line.key === c.key) Snd.play(c.e); }   // 음성을 못 내면 대체 효과음
+    // 사용자가 처음 누른 순간에 소리 없는 파일을 재생해 잠금을 푼다.
+    function unlock() {
+      if (!el || open || dead) return; if (cur) { if (!held) go(); return; }
+      turn++; el.muted = false; el.src = silent();
+      try { const p = el.play(); if (p && p.then) p.then(() => { open = true; }, () => { /* 다음에 누를 때 다시 */ }); else open = true; } catch (x) { /* 다음에 누를 때 다시 */ }
+    }
+    function stop() { turn++; cur = null; held = false; if (el && !el.paused) { try { el.pause(); } catch (x) { /* 무시 */ } } }
+    function go() {
+      const id = turn;
+      try { const p = el.play(); if (p && p.then) p.then(() => { open = true; }, (x) => { if (id !== turn || held || !cur) return; if (x && x.name === "AbortError") return; fail(); }); } catch (x) { fail(); }
+    }
+    function play(key, e) {
+      stop(); const v = list()[key]; if (!el || dead || !v || !v.src || bad.has(key)) return false;
+      cur = { key, e }; el.muted = save.muted; el.volume = 1; el.src = v.src;
+      if (paused || document.hidden) held = true; else go();
       return true;
     }
-    function hold(h) { if (!cur || held === h) return; held = h; if (h) cur.pause(); else go(cur); }
-    return { play, stop, hold, preload: (keys) => keys.forEach(get), mute() { if (cur) cur.muted = save.muted; }, on: () => !!cur && !cur.paused && !cur.ended && !save.muted, info: () => ({ key: curKey, playing: !!cur && !cur.paused, time: cur ? cur.currentTime : 0, dur: cur ? cur.duration : 0, muted: cur ? cur.muted : save.muted, held }) };
+    function hold(h) { if (!cur || held === h) return; held = h; if (h) el.pause(); else go(); }
+    function preload(keys) { for (const k of keys) { const v = list()[k]; if (!able || !v || !v.src || warm.has(k)) continue; const a = new Audio(); a.preload = "auto"; a.src = v.src; warm.set(k, a); if (warm.size > 8) warm.delete(warm.keys().next().value); } }
+    return { play, stop, hold, unlock, preload, mute() { if (el) el.muted = save.muted; }, on: () => !!cur && !el.paused && !el.ended && !save.muted, info: () => ({ key: cur ? cur.key : "", playing: !!cur && !el.paused, time: cur ? el.currentTime : 0, dur: cur ? el.duration : 0, muted: el ? el.muted : save.muted, held, open }) };
   })();
   function preloadNext() {                                       // 곧 나올 대사를 미리 읽어 둔다
     const id = S.story.id, k = S.lineIndex + 1;
@@ -171,7 +188,7 @@
 
   // ------------------------------------------------------------------ 입력
   const keys = {}, touch = {}; let nextTap = false, hornTap = false, mirrorTap = false, paused = false, menu = true, auto = false, frozen = false;
-  const isTouch = window.matchMedia && matchMedia("(pointer: coarse)").matches; if (isTouch) document.body.classList.add("touch");
+  const coarse = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches); let touchUi = coarse; if (coarse) document.body.classList.add("touch");
   const MAP = { KeyW: "accel", ArrowUp: "accel", KeyS: "brake", ArrowDown: "brake", KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", ShiftLeft: "boost", ShiftRight: "boost", Space: "boost" };
   window.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey) return; Snd.start();
@@ -191,18 +208,20 @@
     }
   });
   window.addEventListener("keyup", (e) => { const k = MAP[e.code]; if (k) keys[k] = false; });
-  function release() { hornTap = nextTap = mirrorTap = false; mouse.l = mouse.r = false; mouse.boost = 0; fingers.clear(); for (const k in keys) keys[k] = false; for (const k in touch) touch[k] = false; document.querySelectorAll("#touch .on").forEach((b) => b.classList.remove("on")); }
+  function release() { hornTap = nextTap = mirrorTap = false; mouse.l = mouse.r = false; mouse.boost = 0; fingers.clear(); held.clear(); stickOff(); for (const k in keys) keys[k] = false; for (const k in touch) touch[k] = false; document.querySelectorAll("#touch .on").forEach((b) => b.classList.remove("on")); }
   const autoPause = () => { release(); if (!menu && !paused && !frozen && !auto && ["provoke", "argue", "rage", "fall"].includes(S.phase)) togglePause(); };
   window.addEventListener("blur", autoPause);
-  window.addEventListener("pointerdown", () => Snd.start(), true);
+  // 소리 잠금은 브라우저마다 다른 순간에 풀린다(아이폰은 손을 뗄 때).
+  for (const t of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) window.addEventListener(t, () => { Snd.start(); Voice.unlock(); }, { capture: true, passive: true });
   // 마우스: 위치 = 가고 싶은 방향, 왼쪽 = 가속, 오른쪽 = 감속, 휠 위로 = 부스터, 휠 클릭 = 경적.
   // 좌우 조향은 마지막에 쓴 장치를 따른다. 마우스를 실제로 움직이거나 누르기 전에는 키보드 조작에 끼어들지 않는다.
-  const mouse = { x: 0, y: 0, l: false, r: false, boost: 0, far: 0, seen: false }, view = $("view"); let dev = "key";
+  const mouse = { x: 0, y: 0, l: false, r: false, boost: 0, far: 0, seen: false, ui: false }, view = $("view"); let dev = "key";
   function setDev(d) { if (dev === d) return; dev = d; mouse.far = 0; document.body.classList.toggle("mouse", d === "mouse"); }
   const playing = () => !menu && !paused && S.phase !== "intro" && S.phase !== "result" && S.phase !== "fail";
   window.addEventListener("pointermove", (e) => {
     if (e.pointerType !== "mouse") return;
     if (mouse.seen) mouse.far = Math.min(99, mouse.far + Math.hypot(e.clientX - mouse.x, e.clientY - mouse.y)); mouse.x = e.clientX; mouse.y = e.clientY; mouse.seen = true;
+    mouse.ui = !!(e.target && e.target.closest && e.target.closest("#tools, #mirrorBtn"));   // 버튼을 누르러 갈 때는 차가 따라가지 않는다
     if (mouse.l && !(e.buttons & 1)) mouse.l = false; if (mouse.r && !(e.buttons & 2)) mouse.r = false;
     if (dev !== "mouse" && mouse.far > 24 && playing() && !keys.left && !keys.right) setDev("mouse");
   });
@@ -214,35 +233,80 @@
     mouse.x = e.clientX; mouse.y = e.clientY; mouse.seen = true; press(e); try { view.setPointerCapture(e.pointerId); } catch (x) { /* 무시 */ }
   });
   // 한 버튼을 누른 채 다른 버튼을 누르면 pointerdown이 오지 않으므로 mousedown으로도 받는다.
-  function press(e) { if (!playing()) return; setDev("mouse"); if (e.button === 0) mouse.l = true; else if (e.button === 2) mouse.r = true; }
+  function press(e) { if (!playing()) return; if (S.phase === "fall") nextTap = true; setDev("mouse"); if (e.button === 0) mouse.l = true; else if (e.button === 2) mouse.r = true; }
   let hasTouch = 0; view.addEventListener("touchstart", () => { hasTouch = performance.now(); }, { passive: true });
   view.addEventListener("mousedown", (e) => { e.preventDefault(); if (menu || paused || performance.now() - hasTouch < 900) return; press(e); if (e.button === 1 && playing()) hornTap = true; });
   window.addEventListener("mouseup", (e) => { if (e.button === 0) mouse.l = false; else if (e.button === 2) mouse.r = false; });
   view.addEventListener("contextmenu", (e) => e.preventDefault());
   view.addEventListener("wheel", (e) => { e.preventDefault(); if (playing() && e.deltaY < 0) { mouse.boost = Math.min(1.8, mouse.boost + 0.8); setDev("mouse"); } else if (e.deltaY > 0) mouse.boost = 0; }, { passive: false });
   $("intro").addEventListener("click", (e) => { if (!e.target.closest("button")) nextTap = true; });
-  // 조향: 손가락이 ◀ 와 ▶ 사이를 미끄러져도 따라 바뀐다.
+  // 터치 조향 1) 슬라이드 핸들: 손가락을 댄 자리가 가운데가 된다. 옆으로 민 만큼 꺾고, 아래로 당기면 감속, 위로 밀면 부스터.
+  const slide = $("slide"), base = $("base"), knob = $("knob"), stick = { id: null, ox: 0, oy: 0, x: 0, brake: false, boost: false }, REACH = 62, PULL = 46;
+  function stickDraw(dy) { knob.style.transform = "translate(" + (stick.x * REACH).toFixed(1) + "px," + clamp(dy || 0, -34, 34).toFixed(1) + "px)"; base.classList.toggle("brake", stick.brake); base.classList.toggle("boost", stick.boost); }
+  function stickOff() { stick.id = null; stick.x = 0; stick.brake = stick.boost = false; base.classList.remove("live"); base.style.left = base.style.top = ""; stickDraw(0); }
+  slide.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); if (stick.id !== null || !playing()) return; setDev("key"); const r = slide.getBoundingClientRect(); stick.id = e.pointerId; stick.ox = e.clientX; stick.oy = e.clientY;
+    base.classList.add("live"); base.style.left = (e.clientX - r.left).toFixed(0) + "px"; base.style.top = (e.clientY - r.top).toFixed(0) + "px"; slide.classList.add("used"); stickDraw(0); try { slide.setPointerCapture(e.pointerId); } catch (x) { /* 무시 */ }
+  });
+  slide.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== stick.id) return;
+    const dx = e.clientX - stick.ox; if (Math.abs(dx) > REACH) stick.ox = e.clientX - Math.sign(dx) * REACH;   // 끝까지 민 뒤에는 가운데가 따라와 반대로 바로 꺾을 수 있다
+    let dy = e.clientY - stick.oy; if (Math.abs(dy) > PULL + 16) { stick.oy = e.clientY - Math.sign(dy) * (PULL + 16); dy = Math.sign(dy) * (PULL + 16); }
+    stick.x = clamp((e.clientX - stick.ox) / REACH, -1, 1); stick.brake = dy > (stick.brake ? PULL - 14 : PULL); stick.boost = dy < -(stick.boost ? PULL - 14 : PULL); stickDraw(dy);
+  });
+  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) slide.addEventListener(t, (e) => { if (e.pointerId === stick.id) stickOff(); });
+  // 2) 좌우 버튼: 손가락이 ◀ 와 ▶ 사이를 미끄러져도 따라 바뀐다.
   const btnL = document.querySelector('[data-k="left"]'), btnR = document.querySelector('[data-k="right"]'), pad = btnL.parentElement, fingers = new Map();
   function steerTouch() { const v = [...fingers.values()]; touch.left = v.includes("left"); touch.right = v.includes("right"); btnL.classList.toggle("on", touch.left); btnR.classList.toggle("on", touch.right); }
-  pad.addEventListener("pointerdown", () => setDev("key"));
   const sideOf = (e) => (e.clientX < (btnL.getBoundingClientRect().right + btnR.getBoundingClientRect().left) / 2 ? "left" : "right");
-  pad.addEventListener("pointerdown", (e) => { e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch (x) { /* 무시 */ } fingers.set(e.pointerId, sideOf(e)); steerTouch(); });
+  pad.addEventListener("pointerdown", (e) => { e.preventDefault(); setDev("key"); try { pad.setPointerCapture(e.pointerId); } catch (x) { /* 무시 */ } fingers.set(e.pointerId, sideOf(e)); steerTouch(); });
   pad.addEventListener("pointermove", (e) => { if (fingers.has(e.pointerId)) { fingers.set(e.pointerId, sideOf(e)); steerTouch(); } });
   for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) pad.addEventListener(t, (e) => { if (fingers.delete(e.pointerId)) steerTouch(); });
-  pad.addEventListener("contextmenu", (e) => e.preventDefault());
-  document.querySelectorAll("#touch button").forEach((b) => {
-    const k = b.dataset.k; if (k === "left" || k === "right") return;
-    const on = (v) => (e) => { e.preventDefault(); b.classList.toggle("on", v); if (k === "horn") { if (v) hornTap = true; } else if (k === "mirror") { if (v) mirrorTap = true; } else touch[k] = v; if (v && b.setPointerCapture) { try { b.setPointerCapture(e.pointerId); } catch (x) { /* 무시 */ } } };
-    b.addEventListener("pointerdown", on(true)); for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(t, on(false)); b.addEventListener("contextmenu", (e) => e.preventDefault());
+  // 3) 기울이기: 시작할 때 잡고 있던 각도를 가운데로 삼는다. 권한이 없거나 센서가 없으면 슬라이드 핸들로 돌아간다.
+  const Tilt = (() => {
+    let on = false, busy = false, zero = null, ang = 0, got = false;
+    const rot = () => (window.screen && screen.orientation && typeof screen.orientation.angle === "number" ? screen.orientation.angle : +window.orientation || 0);
+    function read(e) { if (e.beta === null || e.gamma === null || e.beta === undefined) return; got = true; const a = Sim.tiltAngle(e.beta, e.gamma, rot()); if (zero === null) { zero = a; ang = a; } else ang += (a - ang) * 0.5; }
+    function stop() { on = false; got = false; window.removeEventListener("deviceorientation", read); }
+    function fail(why) { stop(); if (save.ctrl !== "tilt") return; save.ctrl = "slide"; store(); drawSettings(); toast(why + " 슬라이드 핸들로 바꿨습니다.", 2600); }
+    async function start() {
+      if (on || busy) return; busy = true; const D = window.DeviceOrientationEvent;
+      try {
+        if (!D) { fail("기울기 센서가 없어"); return; }
+        if (typeof D.requestPermission === "function") { let r = ""; try { r = await D.requestPermission(); } catch (e) { r = "denied"; } if (r !== "granted") { fail("기울기 사용이 허용되지 않아"); return; } }
+        on = true; zero = null; got = false; window.addEventListener("deviceorientation", read);
+        setTimeout(() => { if (on && !got && !document.hidden) fail("기울기 센서가 응답하지 않아"); }, 1500);
+      } finally { busy = false; }
+    }
+    return { start, stop, center() { zero = null; }, steer: () => (on && zero !== null ? Sim.tiltSteer(ang - zero) : 0), info: () => ({ on, zero, ang }) };
+  })();
+  $("btnCenter").addEventListener("pointerdown", (e) => { e.preventDefault(); Tilt.center(); toast("지금 각도를 가운데로 맞췄습니다"); });
+  // 페달: 같은 버튼을 두 손가락으로 눌렀다 하나만 떼도 계속 눌린 상태로 둔다.
+  const held = new Map();
+  document.querySelectorAll("#pedals button").forEach((b) => {
+    const k = b.dataset.k;
+    b.addEventListener("pointerdown", (e) => { e.preventDefault(); held.set(e.pointerId, k); b.classList.add("on"); if (k === "horn") { if (!paused) hornTap = true; buzz(12); } else touch[k] = true; try { b.setPointerCapture(e.pointerId); } catch (x) { /* 무시 */ } });
+    for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(t, (e) => { if (!held.delete(e.pointerId)) return; if (![...held.values()].includes(k)) { touch[k] = false; b.classList.remove("on"); } });
   });
-  window.addEventListener("touchstart", () => document.body.classList.add("touch"), { once: true, passive: true });
+  // 놓는 신호를 놓쳐도 화면에 손가락이 하나도 없으면 모두 뗀 것으로 본다.
+  for (const t of ["touchend", "touchcancel"]) window.addEventListener(t, (e) => { if (e.touches.length) return; fingers.clear(); held.clear(); stickOff(); for (const k in touch) touch[k] = false; document.querySelectorAll("#touch .on").forEach((b) => b.classList.remove("on")); }, { passive: true });
+  $("sub").addEventListener("pointerdown", (e) => { e.preventDefault(); if (!menu && !paused) nextTap = true; });
+  // 게임 화면에서만 길게 누르기 메뉴, 확대, 당겨서 새로고침을 막는다. 메뉴와 카드의 스크롤은 그대로 둔다.
+  $("hud").addEventListener("contextmenu", (e) => e.preventDefault());
+  for (const el of [view, $("hud")]) el.addEventListener("touchmove", (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  for (const t of ["gesturestart", "dblclick"]) window.addEventListener(t, (e) => { if (!menu && !paused) e.preventDefault(); }, { passive: false });
+  window.addEventListener("touchstart", () => { if (touchUi) return; touchUi = true; document.body.classList.add("touch"); layout(); }, { passive: true });
+  const gasOn = () => touchUi && save.gas;
+  function buzz(p) { if (save.vib && touchUi && navigator.vibrate) { try { navigator.vibrate(p); } catch (e) { /* 무시 */ } } }
   const wheelX = () => (mouse.x - window.innerWidth / 2) / Math.min(window.innerWidth / 2, 460);
   function readInput() {
     if (auto) return sim.autopilot();
-    const h = (k) => keys[k] || touch[k], o = { steer: (h("right") ? 1 : 0) - (h("left") ? 1 : 0), accel: h("accel") || mouse.l, brake: h("brake") || mouse.r, boost: h("boost") || mouse.boost > 0, horn: hornTap, next: nextTap, mirror: mirrorTap };
+    const h = (k) => keys[k] || touch[k], o = { steer: (h("right") ? 1 : 0) - (h("left") ? 1 : 0), accel: h("accel") || mouse.l, brake: h("brake") || mouse.r || stick.brake, boost: h("boost") || mouse.boost > 0 || stick.boost, horn: hornTap, next: nextTap, mirror: mirrorTap };
+    if (!o.steer && touchUi) { if (stick.id !== null) o.steer = Sim.slideSteer(stick.x); else if (save.ctrl === "tilt" && dev !== "mouse") o.steer = Tilt.steer(); }
+    if (!o.accel && gasOn()) o.accel = Sim.autoGas(S, o.brake);
     if (mouse.boost > 0) mouse.boost -= DT;
-    if (dev === "mouse" && playing() && !o.steer) {
-      if (R.isFirst()) o.steer = window.Sim.wheelSteer(wheelX()); else { const q = R.pick(mouse.x, mouse.y); if (q) o.aimX = q.x; }
+    if (dev === "mouse" && playing() && !o.steer && !mouse.ui) {
+      if (R.isFirst()) o.steer = Sim.wheelSteer(wheelX()); else { const q = R.pick(mouse.x, mouse.y); if (q) o.aimX = q.x; }
     }
     hornTap = nextTap = mirrorTap = false; return o;
   }
@@ -250,25 +314,59 @@
   // ------------------------------------------------------------------ 화면 전환
   const click = (id, f) => $(id).addEventListener("click", (e) => { e.currentTarget.blur(); Snd.start(); Snd.play({ type: "click" }); f(); });
   let banner = 0, shownPhase = "", guided = false, guideT = 0;
-  function begin(n) { Voice.stop(); menu = false; S.menu = false; paused = false; show("menu", false); show("ending", false); show("pause", false); release(); hornTap = nextTap = false; clearPops(); sim.startStage(n); R.reset(); shownPhase = ""; syncUi(); }
-  function toMenu() { Voice.stop(); menu = true; S.menu = true; paused = false; for (const id of ["ending", "pause", "result", "fail", "intro", "hud"]) show(id, false); clearPops(); sim.startStage(Math.min(window.STORIES.length, S.stageIndex + 1)); drawMenu(); show("menu", true); R.reset(); }
+  function begin(n) { if (dead) return; Voice.stop(); if (save.ctrl === "tilt" && touchUi) { Tilt.center(); Tilt.start(); } menu = false; S.menu = false; paused = false; show("menu", false); show("ending", false); show("pause", false); release(); hornTap = nextTap = false; clearPops(); sim.startStage(n); R.reset(); shownPhase = ""; syncUi(); lockZoom(); }
+  function toMenu() { Voice.stop(); menu = true; S.menu = true; paused = false; for (const id of ["ending", "pause", "result", "fail", "intro", "hud"]) show(id, false); clearPops(); sim.startStage(Math.min(window.STORIES.length, S.stageIndex + 1)); drawMenu(); show("menu", true); R.reset(); lockZoom(); }
   function doRetry() { if (!sim.retry()) return; Voice.stop(); clearPops(); R.reset(); }
-  function togglePause() { if (menu || S.phase === "result" || S.phase === "fail") return; paused = !paused; show("pause", paused); release(); Voice.hold(paused); Snd.duck(Voice.on()); }
+  function togglePause() { if (menu || S.phase === "result" || S.phase === "fail") return; paused = !paused; dirty = true; show("pause", paused); release(); if (!paused && save.ctrl === "tilt" && touchUi) { Tilt.center(); Tilt.start(); } lockZoom(); Voice.hold(paused); Snd.duck(Voice.on()); }
   function toggleMute() { save.muted = !save.muted; Snd.mute(save.muted); Voice.mute(); $("waves").style.display = save.muted ? "none" : ""; store(); }
   // 설정: 자막, 시점, 눈부심
   const SUB = { normal: "보통", small: "작게", off: "끄기" };
+  const CTRL = { slide: "슬라이드 핸들", buttons: "좌우 버튼", tilt: "기울이기" }, QN = { auto: "자동", high: "높음", mid: "보통", low: "낮음" }, onOff = (v) => (v ? "켬" : "끔");
+  const LABEL = { sub: () => "자막: " + SUB[save.sub], view: () => "시점: " + (save.view === "first" ? "1인칭" : "위에서"), soft: () => "눈부심 약하게: " + onOff(save.soft), ctrl: () => "조작: " + CTRL[save.ctrl], gas: () => "자동 가속: " + onOff(save.gas), lefty: () => "버튼 위치: " + (save.lefty ? "왼손잡이" : "오른손잡이"), vib: () => "진동: " + onOff(save.vib), q: () => "화질: " + QN[save.q], full: () => "전체 화면: " + onOff(!!fullEl()) };
+  const fullEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
   function drawSettings() {
-    document.body.dataset.sub = save.sub; R.opt.view = save.view; R.opt.soft = save.soft;
-    document.querySelectorAll("[data-set]").forEach((b) => { const k = b.dataset.set; setText(b, k === "sub" ? "자막: " + SUB[save.sub] : k === "view" ? "시점: " + (save.view === "first" ? "1인칭" : "위에서") : "눈부심 약하게: " + (save.soft ? "켬" : "끔")); });
+    dirty = true;
+    const B = document.body; B.dataset.sub = save.sub; B.dataset.ctrl = save.ctrl; B.classList.toggle("lefty", save.lefty); B.classList.toggle("gas", save.gas); R.opt.view = save.view; R.opt.soft = save.soft; R.opt.lefty = save.lefty; R.opt.gas = save.gas;
+    document.querySelectorAll("[data-set]").forEach((b) => setText(b, LABEL[b.dataset.set]()));
     setText($("subMark"), save.sub === "normal" ? "가" : save.sub === "small" ? "가" : "X"); $("subMark").style.fontSize = save.sub === "small" ? "13px" : "19px";
     setText($("viewMark"), save.view === "first" ? "1인칭" : "위");
   }
-  let note = 0; function toast(t) { const e = $("toast"); e.textContent = t; show("toast", true); clearTimeout(note); note = setTimeout(() => show("toast", false), 1300); }
+  let note = 0; function toast(t, ms) { const e = $("toast"); e.textContent = t; e.classList.toggle("wide", menu || paused || !!ms); show("toast", true); clearTimeout(note); note = setTimeout(() => show("toast", false), ms || 1300); }
   function cycleSub() { save.sub = { normal: "small", small: "off", off: "normal" }[save.sub]; store(); drawSettings(); if (!menu && !paused) toast("자막 " + SUB[save.sub]); }
   function setView(v) { save.view = v === "first" ? "first" : "top"; store(); drawSettings(); R.cam.snap = true; if (!menu && !paused) toast(save.view === "first" ? "1인칭" : "위에서 보기"); return save.view; }
   function toggleView() { setView(save.view === "first" ? "top" : "first"); }
   function toggleSoft() { save.soft = !save.soft; store(); drawSettings(); }
-  document.querySelectorAll("[data-set]").forEach((b) => b.addEventListener("click", () => { b.blur(); Snd.start(); Snd.play({ type: "click" }); ({ sub: cycleSub, view: toggleView, soft: toggleSoft })[b.dataset.set](); }));
+  const flip = (k) => () => { save[k] = !save[k]; store(); drawSettings(); };
+  function cycleCtrl() { save.ctrl = { slide: "buttons", buttons: "tilt", tilt: "slide" }[save.ctrl]; release(); store(); drawSettings(); if (save.ctrl === "tilt") { Tilt.center(); Tilt.start(); } else Tilt.stop(); }
+  function cycleQ() { save.q = { auto: "high", high: "mid", mid: "low", low: "auto" }[save.q]; store(); drawSettings(); quality(true); }
+  function toggleFull() { const D = document, E = D.documentElement; try { const p = fullEl() ? (D.exitFullscreen || D.webkitExitFullscreen).call(D) : (E.requestFullscreen || E.webkitRequestFullscreen).call(E, { navigationUI: "hide" }); if (p && p.catch) p.catch(() => toast("이 기기에서는 전체 화면을 쓸 수 없습니다")); } catch (e) { toast("이 기기에서는 전체 화면을 쓸 수 없습니다"); } }
+  const SETS = { sub: cycleSub, view: toggleView, soft: toggleSoft, ctrl: cycleCtrl, gas: flip("gas"), lefty: flip("lefty"), vib: () => { flip("vib")(); buzz(40); }, q: cycleQ, full: toggleFull };
+  document.querySelectorAll("[data-set]").forEach((b) => b.addEventListener("click", () => { b.blur(); Snd.start(); Snd.play({ type: "click" }); SETS[b.dataset.set](); dirty = true; }));
+  for (const t of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(t, () => { drawSettings(); layout(); });
+  if (!(document.fullscreenEnabled || document.webkitFullscreenEnabled)) document.querySelectorAll('[data-set="full"]').forEach((b) => b.classList.add("hidden"));
+  if (!navigator.vibrate) document.querySelectorAll('[data-set="vib"]').forEach((b) => b.classList.add("hidden"));
+
+  // ------------------------------------------------------------------ 화질, 화면 배치, 화면 꺼짐 방지
+  const STEPS = [[0, 1], [0, 0.85], [1, 0.9], [1, 0.75], [2, 0.8], [2, 0.65], [2, 0.5]], FIXED = { high: 0, mid: 2, low: 4 };   // [화질 단계, 해상도 배율]
+  let gov = Sim.governor(coarse ? 2 : 0, STEPS.length), qNow = -1, dirty = true;
+  function quality(force) { const n = save.q === "auto" ? gov.level : FIXED[save.q]; if (n === qNow && !force) return; qNow = n; R.setQuality(STEPS[n][0], STEPS[n][1]); gov.reset(); dirty = true; }
+  let land = false, gEnd = 0;
+  function layout() {
+    const w = window.innerWidth, h = window.innerHeight, was = land, c = getComputedStyle($("safe")); land = touchUi && w > h; document.body.classList.toggle("land", land);
+    R.opt.inL = parseFloat(c.paddingLeft) || 0; R.opt.inR = parseFloat(c.paddingRight) || 0; R.opt.touch = touchUi; dirty = true;
+    if (was !== land) { release(); setTimeout(() => Tilt.center(), 350); }
+  }
+  window.addEventListener("resize", layout); window.addEventListener("orientationchange", () => { release(); setTimeout(layout, 60); setTimeout(layout, 350); });
+  const measure = () => { gEnd = $("gauges").getBoundingClientRect().bottom + 6; }; if (window.ResizeObserver) { const ro = new ResizeObserver(measure); ro.observe($("gauges")); ro.observe($("top")); }
+  // 메뉴에서는 확대할 수 있고, 운전할 때는 확대된 화면을 원래대로 돌린다.
+  function lockZoom() { const m = document.querySelector('meta[name="viewport"]'), v = "width=device-width, initial-scale=1, viewport-fit=cover" + (menu || paused ? "" : ", maximum-scale=1"); if (m.content !== v) m.content = v; }
+  let lock = null, lockT = 0;
+  function wake() {
+    if (!navigator.wakeLock) return; const want = !menu && !paused && !dead && !document.hidden && $("ending").classList.contains("hidden"), now = performance.now();
+    if (want && !lock && now > lockT) { lockT = now + 10000; navigator.wakeLock.request("screen").then((l) => { lock = l; lockT = 0; l.addEventListener("release", () => { if (lock === l) lock = null; }); }).catch(() => { /* 배터리 절약 등으로 거절될 수 있다 */ }); }
+    else if (!want && lock) { const l = lock; lock = null; l.release().catch(() => {}); }
+  }
+  setInterval(wake, 500);
   function firstOpen() { for (let i = 0; i < window.STORIES.length; i++) if (!save.grades[window.STORIES[i].id]) return i + 1; return 1; }
   function drawMenu() {
     const box = $("stages"); box.textContent = "";
@@ -308,8 +406,9 @@
   function clearPops() { for (const p of pops) p.e.remove(); pops.length = 0; }
   function handleEvents() {
     for (const e of S.events) {
-      R.onEvent(e, S); if (!menu) { if (e.type === "line") { if (!Voice.play(e.key)) Snd.play(e); preloadNext(); } else Snd.play(e); }
+      R.onEvent(e, S); if (!menu) { if (e.type === "line") { if (!Voice.play(e.key, e)) Snd.play(e); preloadNext(); } else Snd.play(e); }
       if (menu) continue;
+      if (e.type === "hit") buzz(clamp(Math.round((e.power || 5) * 4), 18, 80)); else if (e.type === "warn") buzz([30, 50, 30]); else if (e.type === "railbreak" || (e.type === "explode" && e.boss)) buzz(180); else if (e.type === "civhit" || e.type === "boxhit" || e.type === "pit") buzz(50);
       if (e.type === "hit" && e.info) pop((e.info.open ? "제대로 쾅!" : e.power > 13 ? "쾅!!" : e.power > 7 ? "쿵!" : "퍽!") + " -" + e.info.dmg + (e.info.combo > 1 ? "  " + e.info.combo + "콤보" : ""), e.x, 2.2, e.z, 17 + Math.min(8, e.power * 0.4), e.info.open ? "#7dff8e" : e.boosted ? "#7fd0ff" : "#ffe14a");
       else if (e.type === "hit" && S.phase === "rage" && !e.mine) pop(e.trap ? "급제동에 당했다!" : "반격당했다!", e.x, 2.2, e.z, 18, "#ff8a7a");
       else if (e.type === "dodge") pop("피했다!", e.x, 2.2, e.z, 17, "#cfe6ff");
@@ -327,15 +426,15 @@
 
   // ------------------------------------------------------------------ 매 화면 갱신
   const sub = $("sub"), subFace = sub.querySelector("canvas"), subName = sub.querySelector("b"), subText = sub.querySelector("p"); let subKey = "";
-  const key = (k, t, m) => (document.body.classList.contains("touch") ? '"' + t + '" 버튼으로' : dev === "mouse" && m ? "<kbd>" + m + "</kbd>" + (m === "휠 위로" ? "" : "으로") : "<kbd>" + k + "</kbd> 키로");
+  const key = (k, t, m) => (touchUi ? '"' + t + '" 버튼으로' : dev === "mouse" && m ? "<kbd>" + m + "</kbd>" + (m === "휠 위로" ? "" : "으로") : "<kbd>" + k + "</kbd> 키로");
   const ATTACK_HINT = {
-    highbeam: () => "상향등! 옆 차로로 피하거나 " + (document.body.classList.contains("touch") ? '"거울 꺾기"' : "<kbd>N</kbd> 거울 꺾기"), ram: () => "옆에서 들이받는다! 속도를 줄여 흘려보내세요", brakecheck: () => "급제동 함정! 옆 차로로 피하세요",
+    highbeam: () => "상향등! 옆 차로로 피하거나 " + (touchUi ? '"거울 꺾기"' : "<kbd>N</kbd> 거울 꺾기"), ram: () => "옆에서 들이받는다! 속도를 줄여 흘려보내세요", brakecheck: () => "급제동 함정! 옆 차로로 피하세요",
     trash: () => "쓰레기 투척! 옆 차로로 비키세요", cargo: () => "짐을 떨어뜨린다! 상자를 피하세요", squeeze: () => "양쪽에서 조여 온다! 속도를 줄여 빠지세요", smoke: () => "매연! 옆 차로로 벗어나세요", spin: () => "뒤를 노린다! 속도를 올려 벗어나세요"
   };
   function hintText() {
     const n = S.npc, d = n.z - S.player.z;
     if (S.phase === "provoke") return sim.canArgue() ? key("H", "경적", "휠 클릭") + " 경적을 울려 따지세요!" : "운전하면서 무슨 일인지 지켜보세요";
-    if (S.phase === "argue") return "적반하장! 분노가 차오른다 " + (isTouch ? "(화면을 누르면 빨리)" : "(<kbd>Enter</kbd> 빨리)");
+    if (S.phase === "argue") return "적반하장! 분노가 차오른다 " + (touchUi ? "(화면을 누르면 빨리)" : "(<kbd>Enter</kbd> 빨리)");
     if (S.phase !== "rage") return "";
     if (n.mode !== "road") return "됐다! 이제 구경만 하세요";
     if (S.player.spinT > 0) return "차가 돈다! " + (S.player.spinDir > 0 ? "왼쪽" : "오른쪽") + "으로 꺾어 바로잡으세요";
@@ -344,26 +443,28 @@
     if (n.ai === "dodge") return "피했다! 곧 반격이 옵니다";
     if (n.ai === "setup") return d < -4 ? "뒤에서 공격을 준비합니다" : "공격을 준비합니다. 바짝 붙어 몰아붙이세요";
     if (d > 17) return key("Space", "부스터", "휠 위로") + " 따라잡으세요!";
-    if (d > n.hl + S.player.hl - 0.8) return key("W", "가속", "왼쪽 버튼") + " 뒤에서 들이받으세요!";
+    if (d > n.hl + S.player.hl - 0.8) return (gasOn() ? "이대로" : key("W", "가속", "왼쪽 버튼")) + " 뒤에서 들이받으세요!";
     if (d > -3.5) return "지금! " + (n.x > S.player.x ? "오른쪽" : "왼쪽") + "으로 밀어붙이세요!";
     return key("S", "감속", "오른쪽 버튼") + " 속도를 줄여 상대를 앞에 두세요";
   }
   const scaleX = (id, v) => { const e = $(id), t = clamp(v, 0, 1).toFixed(3); if (e._s !== t) { e._s = t; e.style.transform = "scaleX(" + t + ")"; } };
   const HEAD = { hatch: 1.7, sedan: 1.7, suv: 2.1, sports: 1.5, truck: 4.7, limo: 1.7 };
+  let rageShown = 0;
   function updateHud(dt, alpha) {
     if (menu || S.phase === "intro" || S.phase === "result") return;
     const lerpP = (v, k) => v["p" + k] + (v[k] - v["p" + k]) * alpha, vw = window.innerWidth, vh = window.innerHeight, n = S.npc;
-    scaleX("rageBar", S.rage / 100); setText($("rageNum"), Math.round(S.rage) + "%"); $("gauges").classList.toggle("hot", S.phase === "rage" && n.mode === "road");
+    rageShown = S.rage < rageShown ? S.rage : Math.min(S.rage, rageShown + Math.max(0.4, (S.rage - rageShown) * Math.min(1, dt * 5)));   // 대사를 넘겨도 분노가 뚝뚝 끊기지 않고 차오른다
+    scaleX("rageBar", rageShown / 100); setText($("rageNum"), Math.round(rageShown) + "%"); $("gauges").classList.toggle("hot", S.phase === "rage" && n.mode === "road");
     const fight = S.phase === "rage"; show("balRow", fight); if (fight) { scaleX("balBar", n.balance / 100); const open = n.ai === "open" && n.mode === "road", at = n.mode === "road" && n.atk && (n.ai === "warn" || n.ai === "go"); setText($("balNum"), open ? "빈틈!" : String(Math.ceil(n.balance))); scaleX("stBar", open ? n.openT / n.openMax : n.stamina / 100); $("balRow").classList.toggle("open", open); $("hint").className = S.player.spinT > 0 || at ? "danger" : open ? "open" : ""; } else $("hint").className = "";
     const h = hintText(), he = $("hint"); if (he._h !== h) { he._h = h; he.innerHTML = h; he.style.display = h ? "" : "none"; }
     setText($("kmh"), String(Math.round(S.player.vz * 3.6))); scaleX("hpBar", S.hp / 100); $("hpBar").classList.toggle("low", S.hp < 35); scaleX("boostBar", S.boost);
     show("fail", S.phase === "fail" && S.phaseTime > (S.failReason === "fall" ? 2.5 : 1.2));
 
-    const touchUi = document.body.classList.contains("touch"), mid = !touchUi && vw > 560 && vw <= 960, narrow = touchUi || vw <= 560, first = R.isFirst();
-    for (const id of ["gauges", "dash", "touch"]) $(id).style.visibility = S.phase === "fall" ? "hidden" : "";
+    const mid = !touchUi && vw > 560 && vw <= 960, narrow = !land && (touchUi || vw <= 560), first = R.isFirst();
+    for (const id of ["gauges", "dash", "touch"]) $(id).style.visibility = S.phase === "fall" || (id === "dash" && touchUi && narrow && first) ? "hidden" : "";   // 세로 1인칭은 차 안 계기판이 속도, 부스터, 내구도를 보여 준다
     // 자막: 넓은 화면은 맨 아래 가운데, 좁은 화면은 게이지 바로 아래. 차와 앞 도로를 가리지 않는다.
-    const L = S.line; sub.classList.toggle("up", narrow); sub.classList.toggle("mid", mid);
-    const gEnd = $("gauges").getBoundingClientRect().bottom + 6; const dashSub = narrow && first && vw < vh * 0.8;   // 1인칭 세로 화면에서는 계기판 위쪽에 놓아 앞차를 가리지 않는다
+    const L = S.line; sub.classList.toggle("up", narrow); sub.classList.toggle("mid", mid); sub.classList.toggle("low", land);   // 가로로 든 휴대폰은 두 엄지 사이의 맨 아래
+    if (!window.ResizeObserver || gEnd < 20) measure(); const dashSub = narrow && first && vw < vh * 0.8;   // 1인칭 세로 화면에서는 계기판 위쪽에 놓아 앞차를 가리지 않는다
     if (narrow) sub.style.top = (S.phase === "fall" ? 74 : dashSub ? vh * 0.628 : gEnd).toFixed(0) + "px"; else sub.style.top = "";
     show("sub", !!L && save.sub !== "off");
     if (L && subKey !== S.stageIndex + ":" + L.n) {
@@ -371,7 +472,7 @@
       face(subFace, L.who === "npc" ? S.behavior : L.who === "me" ? "me" : gang() ? "minion" : "other", mood);
       sub.dataset.who = L.who; setText(subName, L.who === "npc" ? S.story.nickname : L.who === "me" ? "나" : gang() ? "부하" : "주변 운전자"); setText(subText, L.text);
     }
-    const topEnd = narrow && !dashSub && save.sub !== "off" ? gEnd + 56 : gEnd; R.opt.hudTop = topEnd; const botEnd = vh - (touchUi ? 178 : 90), rects = first ? R.mirrorRects() : null;
+    const topEnd = narrow && !dashSub && save.sub !== "off" ? gEnd + 56 : gEnd; R.opt.hudTop = topEnd; const botEnd = vh - (land ? 64 : touchUi ? 196 : 90), rects = first ? R.mirrorRects() : null;
     const at = (v) => v === n && S.chute && S.chute.who === "npc" ? R.project(S.chute.x, S.chute.y + 9, S.chute.z) : v && v.mode !== "gone" ? R.project(lerpP(v, "x"), lerpP(v, "y") + (HEAD[v.type] || 1.7), lerpP(v, "z") + (first || v.mode === "air" ? 0 : v.hl + 0.3)) : null;   // 위에서 볼 때는 이름표를 차 앞쪽에 둔다
     const inView = (q) => q && !q.behind && q.x > 0 && q.x < vw && q.y > (first ? 0 : topEnd) && q.y < vh, minY = rects ? rects.room[1] + rects.room[3] + 26 : topEnd + 26;
     const place = (e, q) => { const ok = inView(q); e.style.display = ok ? "" : "none"; if (ok) e.style.transform = `translate(${q.x.toFixed(1)}px,${Math.max(minY, q.y).toFixed(1)}px) translate(-50%,-115%)`; return ok; };
@@ -386,7 +487,7 @@
       fe.style.transform = `translate(${clamp(x, 80, vw - 80)}px,${y}px) translate(-50%,0)`;
     }
     // 마우스 조준 표시
-    const aimOn = dev === "mouse" && playing(); R.opt.aim = null; document.body.classList.toggle("fp", first && aimOn); show("aim", aimOn && first);
+    const aimOn = dev === "mouse" && playing() && !mouse.ui; R.opt.aim = null; document.body.classList.toggle("fp", first && aimOn); show("aim", aimOn && first);
     if (aimOn && first) $("aim").style.transform = `translate(${clamp(mouse.x, vw / 2 - 460, vw / 2 + 460).toFixed(0)}px,${(vh * 0.66).toFixed(0)}px)`;
     else if (aimOn) { const q = R.pick(mouse.x, mouse.y); if (q) R.opt.aim = { x: q.x, z: clamp(q.z, S.player.z + 5, S.player.z + 34) }; }
     show("mirrorBtn", touchUi && fight && (S.glare > 0.05 || (n.atk && n.atk.type === "highbeam" && n.ai !== "setup")));
@@ -401,31 +502,49 @@
   }
 
   // ------------------------------------------------------------------ 반복 실행: 규칙은 항상 1/60초씩 진행
-  let last = 0, acc = 0, clock = 0, slow = 0, frames = 0, spent = 0;
-  function tick() { sim.step(DT, menu ? {} : readInput()); handleEvents(); R.updateFx(DT * S.timeScale, S); if (!menu) syncUi(); }
-  function draw(dt, alpha) { clock += dt; S.realClock = clock; R.updateReal(paused ? 0 : dt); R.render(S, alpha, dt); updateHud(dt, alpha); Snd.update(!menu && !paused && S.phase !== "intro"); Snd.duck(Voice.on()); }
+  let last = 0, acc = 0, clock = 0, lost = false, lostT = 0;
+  function tick() { const i = menu ? {} : readInput(), l = S.line; sim.step(DT, i); if (i.next && l && !S.line) Voice.stop(); /* 마지막 대사를 넘기면 음성도 멈춘다 */ handleEvents(); R.updateFx(DT * S.timeScale, S); if (!menu) syncUi(); }
+  function draw(dt, alpha) { document.body.classList.toggle("fight", !menu && S.phase === "rage"); clock += dt; S.realClock = clock; R.updateReal(paused ? 0 : dt); R.render(S, alpha, dt); updateHud(dt, alpha); Snd.update(!menu && !paused && S.phase !== "intro"); Snd.duck(Voice.on()); }
   function frame(now) {
-    requestAnimationFrame(frame); if (frozen) { last = now; return; }
+    if (dead) return; requestAnimationFrame(frame); if (frozen || lost) { last = now; return; }
+    if (now - last < (paused ? (dirty ? 0 : 400) : menu ? 30 : 0)) return;                    // 메뉴는 초당 30번, 일시정지는 바뀐 것이 있을 때만 그려 배터리를 아낀다
+    dirty = false;
     let dt = (now - last) / 1000; last = now; if (!(dt > 0)) dt = 0; const raw = dt; dt = Math.min(dt, 0.1);   // 가려졌다 돌아와도 한꺼번에 진행하지 않는다
     if (!paused) { acc += dt; let k = 0; while (acc >= DT && k++ < 7) { tick(); acc -= DT; } if (acc >= DT) acc = 0; }
     draw(dt, paused ? 1 : clamp(acc / DT, 0, 1));
-    if (raw < 0.25) { spent += raw; if (++frames >= 50) { const avg = spent / frames; frames = spent = 0; if (avg > 0.0215) { if (++slow >= 2 && R.getScale() > 0.55) { R.setScale(R.getScale() - 0.12); slow = 0; } } else slow = 0; } }
+    if (save.q === "auto" && !menu && !paused) { gov.push(raw); quality(); }
   }
-  document.addEventListener("visibilitychange", () => { last = performance.now(); acc = 0; frames = spent = 0; if (document.hidden) autoPause(); else release(); Snd.suspend(document.hidden); });
-  $("view").addEventListener("webglcontextlost", (e) => { e.preventDefault(); fatal("그래픽 연결이 끊겼습니다. 이 페이지를 새로고침해 주세요."); });
+  document.addEventListener("visibilitychange", () => { last = performance.now(); acc = 0; gov.reset(); if (document.hidden) autoPause(); else release(); Snd.suspend(document.hidden); waitGpu(); });
+  window.addEventListener("pagehide", autoPause);
+  // 그래픽 연결이 끊기면 멈추고 기다렸다가, 돌아오면 그림을 모두 다시 만든다.
+  view.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault(); if (dead || lost) return; lost = true; autoPause(); toast("그래픽을 다시 연결하는 중입니다...", 8000);
+    waitGpu();
+  });
+  // 다른 앱에 가 있는 동안은 기다리기만 하고, 화면에 돌아온 뒤부터 8초를 센다.
+  function waitGpu() {
+    clearTimeout(lostT); if (!lost || dead || document.hidden) return; lostT = setTimeout(() => { if (lost) fatal("그래픽 연결이 끊겨 돌아오지 않습니다. 아래 버튼을 눌러 다시 열어 주세요. 지금까지의 기록은 남아 있습니다."); }, 8000);
+  }
+  view.addEventListener("webglcontextrestored", () => {
+    if (dead) return; clearTimeout(lostT); let r = null; try { r = window.Render.create(view); } catch (e) { console.error(e); }
+    if (!r) { fatal("그래픽을 다시 시작하지 못했습니다. 아래 버튼을 눌러 다시 열어 주세요. 지금까지의 기록은 남아 있습니다."); return; }
+    R = r; lost = false; drawSettings(); quality(true); layout(); R.cam.snap = true; last = performance.now(); acc = 0; toast("다시 연결했습니다");
+  });
+  onDead.push(() => Voice.stop(), () => Snd.suspend(true), release, wake, () => Tilt.stop());
 
   // 자동 확인용 창구
   window.__game = {
-    state: S, sim, render: R,
+    state: S, sim, get render() { return R; },
     startStage(n) { begin(n); draw(0.016, 1); return S.phase; },
     setPhase(name) { if (menu) begin(S.stageIndex + 1); clearPops(); sim.setPhase(name); handleEvents(); R.reset(); shownPhase = ""; syncUi(); draw(0.016, 1); return S.phase; },
     step(sec) { const n = Math.max(1, Math.round((sec || DT) / DT)); for (let i = 0; i < n; i++) { tick(); R.updateReal(DT); R.cam.vp && R.stepCamera && R.stepCamera(S, DT); } for (const p of pops) p.t += (n - 1) * DT; draw(DT, 1); return { phase: S.phase, rage: Math.round(S.rage), balance: Math.round(S.npc.balance), hp: Math.round(S.hp) }; },
     setView(v) { const r = setView(v); draw(0.016, 1); return r; }, attack(type) { const r = sim.attack(type); handleEvents(); syncUi(); R.cam.snap = true; draw(0.016, 1); return r; },
-    voice: () => Object.assign(Voice.info(), { levels: Snd.levels(), line: S.line && { key: S.line.key, t: S.line.t, dur: S.line.dur } }), input: () => Object.assign({ dev, aim: R.opt.aim, menu, paused }, mouse), settings: () => ({ sub: save.sub, view: save.view, soft: save.soft }),
+    voice: () => Object.assign(Voice.info(), { levels: Snd.levels(), line: S.line && { key: S.line.key, t: S.line.t, dur: S.line.dur } }), input: () => Object.assign({ dev, aim: R.opt.aim, menu, paused }, mouse), settings: () => ({ sub: save.sub, view: save.view, soft: save.soft, ctrl: save.ctrl, gas: save.gas, lefty: save.lefty, vib: save.vib, q: save.q }),
+    pad: () => ({ stick: Object.assign({}, stick), touch: Object.assign({}, touch), held: held.size, fingers: fingers.size, steer: S.steer, accel: !!S.input.accel, brake: !!S.input.brake, boost: !!S.input.boost, tilt: Tilt.info(), land }), quality: () => ({ step: qNow, avg: gov.avg, cap: gov.cap, changes: gov.changes, lock: !!lock, lost, dead }),
     press(o) { Object.assign(keys, o || {}); if (o && o.horn) hornTap = true; if (o && o.next) nextTap = true; },
     autoplay(v) { auto = v !== false; return auto; }, freeze(v) { frozen = v !== false; return frozen; }, menu: toMenu, stats: () => R.stats(),
     snapshot() { draw(0, 1); return $("view").toDataURL("image/jpeg", 0.85); }
   };
   if (save.muted) $("waves").style.display = "none";
-  drawSettings(); toMenu(); requestAnimationFrame((t) => { last = t; frame(t); });
+  layout(); drawSettings(); quality(); toMenu(); requestAnimationFrame((t) => { last = t; frame(t); });
 })();

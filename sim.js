@@ -89,6 +89,58 @@
     return sign(nx) * Math.min(1, Math.pow(a / 0.6, 1.25));
   }
 
+  // 슬라이드 핸들: 손가락이 움직인 거리(-1..1)만큼 꺾는다. 가운데 근처는 섬세하게, 끝은 확실하게.
+  function slideSteer(nx) {
+    const a = Math.min(1, Math.abs(+nx || 0)) - 0.08; if (a <= 0) return 0;
+    return sign(nx) * Math.min(1, Math.pow(a / 0.84, 1.2));
+  }
+  // 기울이기: 화면 오른쪽이 아래로 내려간 각도(도). 세로, 가로, 뒤집은 가로 모두 같은 뜻이 되도록 화면 회전각을 반영한다.
+  function tiltAngle(beta, gamma, screenAngle) {
+    const r = Math.PI / 180, b = beta * r, g = gamma * r, s = (screenAngle || 0) * r;
+    const up = Math.cos(s) * -Math.cos(b) * Math.sin(g) - Math.sin(s) * Math.sin(b);
+    return Math.asin(clamp(-up, -1, 1)) / r;
+  }
+  function tiltSteer(deg) {
+    const a = Math.abs(+deg || 0) - 2; if (a <= 0) return 0;
+    return sign(deg) * Math.min(1, Math.pow(a / 18, 1.15));
+  }
+  // 자동 가속: 싸울 때만 밟는다. 상대가 뒤로 처지거나, 옆에서 들이받으려 하거나, 차가 돌면 발을 뗀다.
+  function autoGas(S, brake) {
+    const n = S.npc, p = S.player;
+    if (S.phase !== "rage" || brake || p.mode !== "road" || p.spinT > 0 || n.mode !== "road") return false;
+    if (n.atk && (n.ai === "warn" || n.ai === "go") && (n.atk.type === "ram" || n.atk.type === "squeeze")) return false;
+    return n.z - p.z > -1.5;
+  }
+  // 화질 자동 조절 규칙. 화면 없이도 시험할 수 있게 여기에 둔다. 걸린 시간(초)을 받아 단계(0 = 가장 좋음)를 돌려준다.
+  // 느리면 빨리 내리고, 올리는 것은 오래 지켜본 뒤에 한다. 올렸다가 다시 느려지면 다음 시도를 두 배씩 미룬다.
+  function governor(start, steps) {
+    const G = { level: start, cap: 1 / 60, wait: 12, avg: 0, changes: 0 };
+    let sum = 0, n = 0, skip = 20, slow = 0, good = 0, upAt = -1, t = 0;
+    const go = (v) => { v = clamp(v, 0, steps - 1); if (v === G.level) return; G.level = v; G.changes++; skip = 12; sum = n = slow = 0; good = 0; };
+    G.reset = () => { sum = n = 0; skip = 12; };
+    G.push = (dt) => {
+      if (!(dt > 0) || dt > 0.25) return G.level;
+      t += dt; if (skip > 0) { skip--; return G.level; }
+      sum += dt; if (++n < 40) return G.level;
+      const avg = G.avg = sum / n; sum = n = 0;
+      if (G.cap > 0.02 && avg < 0.026) G.cap = 1 / 60;            // 절전 제한이 풀렸다
+      const limit = G.cap > 0.02 ? 0.0375 : 0.0205;
+      if (avg > limit) {
+        good = 0; if (++slow < (avg > 0.04 ? 1 : 2)) return G.level;
+        if (upAt >= 0 && t - upAt < 10) G.wait = Math.min(240, G.wait * 2);
+        upAt = -1;
+        // 가장 낮은 화질에서도 정확히 초당 30장이면 기기의 절전 제한이다. 화질을 낮춰도 소용없으므로 되돌린다.
+        if (G.level === steps - 1 && G.cap < 0.02 && Math.abs(avg - 1 / 30) < 0.0012) { G.cap = 1 / 30; go(start); G.wait = 60; return G.level; }
+        go(G.level + (avg > 0.034 ? 2 : 1)); slow = 0;
+      } else {
+        slow = 0; good += avg * 40;
+        if (G.level > 0 && good > G.wait && avg < G.cap * 1.08) { go(G.level - 1); upAt = t; }
+      }
+      return G.level;
+    };
+    return G;
+  }
+
   function lineDuration(text) { return clamp(1.5 + String(text).length * 0.075, 1.9, 4.6); }
 
   function create(stories, opts) {
@@ -1157,7 +1209,7 @@
     return { state: S, startStage, step, setPhase: forcePhase, retry, canArgue, autopilot, attack: forceAttack };
   }
 
-  const Sim = { create, LANES, SHOULDER, RAIL_L, RAIL_R, EDGE_L, EDGE_R, GROUND, DT, CARS, TUNE, ATTACKS, ATK, lineDuration, mouseSteer, wheelSteer };
+  const Sim = { create, LANES, SHOULDER, RAIL_L, RAIL_R, EDGE_L, EDGE_R, GROUND, DT, CARS, TUNE, ATTACKS, ATK, lineDuration, mouseSteer, wheelSteer, slideSteer, tiltAngle, tiltSteer, autoGas, governor };
   root.Sim = Sim;
   if (typeof module !== "undefined" && module.exports) module.exports = Sim;
 })(typeof window !== "undefined" ? window : globalThis);

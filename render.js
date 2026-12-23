@@ -81,7 +81,7 @@ float shadow(vec3 n){
   if (q.x < 0.01 || q.x > 0.99 || q.y < 0.01 || q.y > 0.99 || q.z > 1.0) return 1.0;
   float ndl = max(dot(n, u_sunDir), 0.0);
   float bias = mix(0.0016, 0.0005, ndl);
-  float t = 1.0/2048.0, s = 0.0;
+  float t = 1.0/float(textureSize(u_shadow, 0).x), s = 0.0;
   s += texture(u_shadow, vec3(q.xy + vec2(-0.7,-0.7)*t, q.z-bias));
   s += texture(u_shadow, vec3(q.xy + vec2( 0.7,-0.7)*t, q.z-bias));
   s += texture(u_shadow, vec3(q.xy + vec2(-0.7, 0.7)*t, q.z-bias));
@@ -728,6 +728,14 @@ void main(){
     }
     function drawAll(filter) { for (const k in meshes) { const q = meshes[k]; if (!q.n || !filter(k)) continue; gl.bindVertexArray(q.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, q.count, q.n); } }
 
+    // 화질 단계: 해상도 상한, 그림자, 입자 수, 풍경 거리, 거울 주기, 가장자리 다듬기
+    const QUALITY = [
+      { dpr: 1.75, sh: 2048, parts: 2600, puff: 1, far: 1, rain: 620, mirror: 0, ms: 4 },
+      { dpr: 1.5, sh: 1024, parts: 1300, puff: 0.65, far: 0.78, rain: 380, mirror: 1, ms: 4 },
+      { dpr: 1.25, sh: 768, parts: 700, puff: 0.42, far: 0.6, rain: 220, mirror: 2, ms: 2 }
+    ];
+    let Q = QUALITY[0], msNow = 0;
+
     // 입자
     const PMAX = 4200, pbuf = new Float32Array(PMAX * 12); let pn = 0;
     const pvao = gl.createVertexArray(), pq = gl.createBuffer(), pi = gl.createBuffer();
@@ -749,13 +757,18 @@ void main(){
     const cellUV = (i) => [(i % 4) / 4, Math.floor(i / 4) / 4, 0.25, 0.25];
 
     // 그림자
-    const SH = 2048, shTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, shTex);
+    let SH = 0, shTex = null; const shFbo = gl.createFramebuffer();
+    function makeShadow(size) {
+    if (size === SH) return; if (shTex) gl.deleteTexture(shTex);
+    SH = size; shTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, shTex);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SH, SH);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
-    const shFbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, shFbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shTex, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+    }
+    makeShadow(Q.sh);
 
     // 화면 버퍼
     const canHdr = !!gl.getExtension("EXT_color_buffer_float") || !!gl.getExtension("EXT_color_buffer_half_float");
@@ -772,7 +785,7 @@ void main(){
       const o = { scene: tex(w, h), lv: [] };
       let good = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
       let lw = w, lh = h; for (let i = 0; i < 5; i++) { lw = Math.max(2, lw >> 1); lh = Math.max(2, lh >> 1); o.lv.push(tex(lw, lh)); }
-      const sm = Math.min(4, (gl.getInternalformatParameter(gl.RENDERBUFFER, fmt, gl.SAMPLES) || [0])[0] || 0);
+      msNow = Q.ms; const sm = Math.min(Q.ms, (gl.getInternalformatParameter(gl.RENDERBUFFER, fmt, gl.SAMPLES) || [0])[0] || 0);
       o.rc = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, o.rc); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, sm, fmt, w, h);
       o.rd = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, o.rd); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, sm, gl.DEPTH_COMPONENT24, w, h);
       o.ms = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, o.ms);
@@ -782,9 +795,9 @@ void main(){
       if (!good && hdr) { console.warn("HDR 버퍼를 쓸 수 없어 일반 색으로 그립니다."); hdr = false; makeTargets(w, h); }
     }
     function resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.75) * scale;
+      const dpr = Math.min(window.devicePixelRatio || 1, Q.dpr) * scale;
       const w = Math.max(16, Math.round(canvas.clientWidth * dpr)), h = Math.max(16, Math.round(canvas.clientHeight * dpr));
-      if (w !== W || h !== H) { canvas.width = w; canvas.height = h; makeTargets(w, h); }
+      if (w !== W || h !== H || msNow !== Q.ms) { canvas.width = w; canvas.height = h; makeTargets(w, h); }
     }
 
     // 거울 버퍼: 위 = 룸미러(640x164), 아래 = 좌우 옆거울(320x236)
@@ -812,24 +825,27 @@ void main(){
 
     // ---------------------------------------------------------------- 효과
     const fx = { parts: [], debris: [], marks: [], lights: [], fires: [], shake: 0, flash: 0, after: 0, t: 0, queue: [] };
-    function part(o) { if (fx.parts.length < 2600) fx.parts.push(Object.assign({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s: 0.3, gs: 0, r: 1, g: 1, b: 1, a: 1, life: 1, t: 0, kind: 0, grav: 0, drag: 0.8, rot: Math.random() * 6.28, seed: Math.random() * 40 + 1, floor: true }, o)); }
+    function part(o) { if (fx.parts.length < Q.parts) fx.parts.push(Object.assign({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, s: 0.3, gs: 0, r: 1, g: 1, b: 1, a: 1, life: 1, t: 0, kind: 0, grav: 0, drag: 0.8, rot: Math.random() * 6.28, seed: Math.random() * 40 + 1, floor: true }, o)); }
+    const dimmed = () => (opt.soft ? 0.4 : 1), few = (n) => (n < 3 ? n : Math.max(2, Math.round(n * Q.puff)));   // 눈부심 약하게, 화질에 따른 입자 수
     function sparks(x, y, z, n, pow, vz, nx) {
+      n = few(n);
       for (let i = 0; i < n; i++) part({ x, y, z, vx: rnd(-1, 1) * pow * 0.6 + (nx || 0) * pow * 0.3, vy: rnd(0.1, 1) * pow * 0.6, vz: (vz || 0) * 0.75 + rnd(-1, 1) * pow * 0.6, s: rnd(0.025, 0.055), r: 6, g: rnd(2.2, 4), b: 0.7, life: rnd(0.25, 0.7), kind: 2, grav: 14, drag: 0.6 });
     }
     function smoke(x, y, z, n, o) {
+      n = few(n);
       for (let i = 0; i < n; i++) { const c = o.c === undefined ? 0.7 : o.c; part({ x: x + rnd(-1, 1) * (o.sp || 0.4), y: y + rnd(0, 0.4), z: z + rnd(-1, 1) * (o.sp || 0.4), vx: rnd(-1, 1) * (o.v || 1), vy: rnd(0.2, 1) * (o.up || 1.5), vz: (o.vz || 0) + rnd(-1, 1) * (o.v || 1), s: (o.s || 0.5) * rnd(0.7, 1.3), gs: o.gs || 1.4, r: c, g: c * (o.g || 1), b: c * (o.b || 1), a: o.a || 0.5, life: (o.life || 1) * rnd(0.7, 1.3), kind: 0, drag: 1.4 }); }
     }
     function chunk(x, y, z, n, pow, vz, cols, size) {
       for (let i = 0; i < n; i++) { if (fx.debris.length > 260) fx.debris.shift(); const c = cols[i % cols.length], s = size || 1; fx.debris.push({ x: x + rnd(-0.5, 0.5), y: y + rnd(0, 0.5), z: z + rnd(-0.6, 0.6), vx: rnd(-1, 1) * pow, vy: rnd(0.3, 1) * pow, vz: (vz || 0) + rnd(-1, 1) * pow, a: rnd(0, 6), b: rnd(0, 6), c: rnd(0, 6), ra: rnd(-9, 9), rb: rnd(-9, 9), sx: rnd(0.08, 0.4) * s, sy: rnd(0.04, 0.12) * s, sz: rnd(0.1, 0.5) * s, col: c, life: rnd(2, 4.5) }); }
     }
-    function light(x, y, z, r, c, life) { fx.lights.push({ x, y, z, r, c, life, t: 0 }); }
+    function light(x, y, z, r, c, life) { if (opt.soft) c = c.map((v) => v * 0.4); fx.lights.push({ x, y, z, r, c, life, t: 0 }); }
     function explode(x, y, z, k) {
-      for (let i = 0; i < 64; i++) { const a = rnd(0, 6.283), e = rnd(0.05, 1), p = rnd(3, 15) * k; part({ x, y: y + 3 * k, z, vx: Math.cos(a) * p * (1 - e * 0.4), vy: e * p * 1.15, vz: Math.sin(a) * p * (1 - e * 0.4), s: rnd(2.2, 4.4) * k, gs: 3.6 * k, r: rnd(2.2, 3.6), g: rnd(0.6, 1.35), b: 0.12, a: 0.85, life: rnd(0.6, 1.5), kind: 1, drag: 2.1, floor: false }); }
-      for (let i = 0; i < 42; i++) { const a = rnd(0, 6.283), p = rnd(1, 9) * k; part({ x, y: y + 2, z, vx: Math.cos(a) * p, vy: rnd(2, 11) * k, vz: Math.sin(a) * p, s: rnd(1.4, 3) * k, gs: 2.6 * k, r: 0.13, g: 0.115, b: 0.11, a: 0.75, life: rnd(1.8, 4), kind: 0, drag: 1.1, floor: false, delay: rnd(0, 0.35) }); }
-      for (let i = 0; i < 90; i++) { const a = rnd(0, 6.283), p = rnd(8, 34) * k; part({ x, y: y + 1, z, vx: Math.cos(a) * p, vy: rnd(4, 30) * k, vz: Math.sin(a) * p, s: rnd(0.07, 0.16), r: 7, g: 3, b: 0.7, life: rnd(0.6, 1.7), kind: 2, grav: 16, drag: 0.5, floor: false }); }
-      part({ x, y: y + 0.6, z, s: 2, gs: 46 * k, r: 1.5, g: 0.85, b: 0.4, a: 0.7, life: 0.75, kind: 3, drag: 0, floor: false });
-      part({ x, y: y + 5, z, s: 1, gs: 30 * k, r: 0.9, g: 0.8, b: 0.7, a: 0.3, life: 0.55, kind: 3, drag: 0, floor: false });
-      part({ x, y: y + 2, z, s: 11 * k, gs: -10, r: 5, g: 3, b: 1.2, a: 0.9, life: 0.3, kind: 1, seed: 0, floor: false });
+      const dm = dimmed(); for (let i = 0; i < few(64); i++) { const a = rnd(0, 6.283), e = rnd(0.05, 1), p = rnd(3, 15) * k; part({ x, y: y + 3 * k, z, vx: Math.cos(a) * p * (1 - e * 0.4), vy: e * p * 1.15, vz: Math.sin(a) * p * (1 - e * 0.4), s: rnd(2.2, 4.4) * k, gs: 3.6 * k, r: rnd(2.2, 3.6) * dm, g: rnd(0.6, 1.35) * dm, b: 0.12 * dm, a: 0.85, life: rnd(0.6, 1.5), kind: 1, drag: 2.1, floor: false }); }
+      for (let i = 0; i < few(42); i++) { const a = rnd(0, 6.283), p = rnd(1, 9) * k; part({ x, y: y + 2, z, vx: Math.cos(a) * p, vy: rnd(2, 11) * k, vz: Math.sin(a) * p, s: rnd(1.4, 3) * k, gs: 2.6 * k, r: 0.13, g: 0.115, b: 0.11, a: 0.75, life: rnd(1.8, 4), kind: 0, drag: 1.1, floor: false, delay: rnd(0, 0.35) }); }
+      for (let i = 0; i < few(90); i++) { const a = rnd(0, 6.283), p = rnd(8, 34) * k; part({ x, y: y + 1, z, vx: Math.cos(a) * p, vy: rnd(4, 30) * k, vz: Math.sin(a) * p, s: rnd(0.07, 0.16), r: 7, g: 3, b: 0.7, life: rnd(0.6, 1.7), kind: 2, grav: 16, drag: 0.5, floor: false }); }
+      part({ x, y: y + 0.6, z, s: 2, gs: 46 * k, r: 1.5 * dm, g: 0.85 * dm, b: 0.4 * dm, a: 0.7, life: 0.75, kind: 3, drag: 0, floor: false });
+      part({ x, y: y + 5, z, s: 1, gs: 30 * k, r: 0.9 * dm, g: 0.8 * dm, b: 0.7 * dm, a: 0.3, life: 0.55, kind: 3, drag: 0, floor: false });
+      part({ x, y: y + 2, z, s: 11 * k, gs: -10, r: 5 * dm, g: 3 * dm, b: 1.2 * dm, a: 0.9, life: 0.3, kind: 1, seed: 0, floor: false });
       chunk(x, y + 1, z, Math.round(30 * k), 15 * k, 0, [[0.12, 0.12, 0.13], [0.3, 0.3, 0.32], fx.bodyCol || [0.8, 0.2, 0.1], [0.7, 0.72, 0.75]], 2.4);
       light(x, y + 6, z, 52 * k, [7, 3.0, 0.8], 1.5);
       fx.fires.push({ x, y, z, t: 0, k });
@@ -840,7 +856,7 @@ void main(){
         case "hit": {
           const p = Math.min(24, e.power);
           sparks(e.x, e.y, e.z, 10 + p * 2.4, 5 + p * 0.45, e.vz, e.nx); smoke(e.x, e.y, e.z, 5, { c: 0.75, v: 2, vz: e.vz * 0.7, s: 0.5, life: 0.7, a: 0.4 });
-          if (e.rage) { chunk(e.x, e.y, e.z, 3 + p * 0.5, 4 + p * 0.2, e.vz * 0.8, [[0.12, 0.12, 0.14], [0.9, 0.9, 0.92], fx.bodyCol || [1, 1, 1], [1, 0.35, 0.1]]); part({ x: e.x, y: e.y + 0.2, z: e.z, vz: e.vz, s: 1.6 + p * 0.1, r: 6, g: 4.2, b: 2, life: 0.14, kind: 1, seed: 0, drag: 0 }); light(e.x, 1.5, e.z, 14, [6, 3.6, 1.4], 0.22); }
+          if (e.rage) { chunk(e.x, e.y, e.z, 3 + p * 0.5, 4 + p * 0.2, e.vz * 0.8, [[0.12, 0.12, 0.14], [0.9, 0.9, 0.92], fx.bodyCol || [1, 1, 1], [1, 0.35, 0.1]]); part({ x: e.x, y: e.y + 0.2, z: e.z, vz: e.vz, s: 1.6 + p * 0.1, r: 6 * dimmed(), g: 4.2 * dimmed(), b: 2 * dimmed(), life: 0.14, kind: 1, seed: 0, drag: 0 }); light(e.x, 1.5, e.z, 14, [6, 3.6, 1.4], 0.22); }
           fx.shake = Math.min(1, fx.shake + 0.16 + p * 0.03); break;
         }
         case "civhit": sparks(e.x, e.y, e.z, 16, 6, e.vz); smoke(e.x, e.y, e.z, 5, { vz: e.vz * 0.7, v: 2 }); fx.shake = Math.min(1, fx.shake + 0.3); break;
@@ -912,7 +928,7 @@ void main(){
     // ---------------------------------------------------------------- 카메라
     const cam = { p: [0, 30, 10], t: [0, 0, 0], snap: true, yaw: 0, fov: 0.87, vp: null, r: [1, 0, 0], u: [0, 1, 0], f: [0, 0, -1], oz: 0, blur: 0, mode: "" };
     const m0 = new Float32Array(12), m1 = new Float32Array(12), m2 = new Float32Array(12), m3 = new Float32Array(12);
-    const EYE = [-0.32, 1.20, 0.22], opt = { view: "top", soft: false, hudTop: 0, aim: null };
+    const EYE = [-0.32, 1.20, 0.22], opt = { view: "top", soft: false, hudTop: 0, inL: 0, inR: 0, touch: false, lefty: false, gas: true, aim: null };
     const driving = (S) => (S.phase === "provoke" || S.phase === "argue" || S.phase === "rage") && (S.player.mode === "road" || S.player.mode === "breaking");
     const firstOn = (S) => opt.view === "first" && !S.menu && driving(S);
     // 1인칭: 눈 위치를 차에 고정한다. 차의 흔들림은 조금만 따라간다.
@@ -932,6 +948,10 @@ void main(){
     // 거울 자리(화면 픽셀): 룸미러는 위쪽, 옆거울은 좌우
     function mirrorRects() {
       const w = canvas.clientWidth, h = canvas.clientHeight, tall = w / h < 0.8, rw = clamp(w * (tall ? 0.62 : 0.27), 200, 470), rh = rw * 0.256, sw = clamp(w * 0.165, 84, 260), sh = sw * 0.74;
+      if (opt.touch && w > h) {                                    // 가로로 든 휴대폰: 옆거울은 페달과 핸들 위에서 비켜나고, 룸미러는 '거울 꺾기' 버튼 왼쪽에 둔다
+        const mw = clamp(w * 0.15, 84, 104), mh = mw * 0.74, my = Math.min(h * 0.52, h - 112 - mh), rm = clamp(w * 0.27, 180, 300), side = opt.gas ? 118 : 190, l = opt.inL + (opt.lefty ? side : 8), r = w - opt.inR - (opt.lefty ? 8 : side) - mw;
+        return { room: [opt.lefty ? opt.inL + 146 : w - opt.inR - 126 - rm, opt.hudTop + 6, rm, rm * 0.256], left: [l, my, mw, mh], right: [r, my, mw, mh] };
+      }
       const wide = w > 1180, rx = tall ? (w - rw) / 2 : wide ? w * 0.5 + 236 : w - rw - 14, ry = wide ? 74 : opt.hudTop + 8, sy = h * (tall ? 0.50 : 0.53);
       return { room: [Math.min(rx, w - rw - 12), ry, rw, rh], left: [8, sy, sw, sh], right: [w - sw - 8, sy, sw, sh] };
     }
@@ -1037,7 +1057,7 @@ void main(){
     }
 
     function scenery(S, E) {
-      const pz = S.player.z, first = cam.mode === "first", low = cam.mode !== "drive" && cam.mode !== "lost", far = first ? 400 : low ? 460 : 210, back = first ? 100 : low ? 110 : 60;
+      const pz = S.player.z, first = cam.mode === "first", low = cam.mode !== "drive" && cam.mode !== "lost", far = Math.round((first ? 400 : low ? 460 : 210) * Q.far), back = first ? 100 : low ? 110 : 60;
       add("ground", trs(m1, 0, GROUND, wz(pz + 200), 0, 0, 0, 2600, 1, 2600), 1, 1, 1, 0);
       for (let i = Math.floor((pz - back) / 8); i * 8 < pz + far; i++) { segment("deck", 0, i * 8, 8, 1, 1, 1, 1, 0, i * 8, 1); segment("deck", OPP, i * 8, 8, -1, 1, 1, 1, 0, i * 8, 1); }
       const railFar = Math.min(far, 260);
@@ -1169,7 +1189,7 @@ void main(){
       }
       if (E.wet) {
         const cx = cam.p[0], cy = cam.p[1], cz = cam.p[2], near = cam.mode === "first" ? 2.2 : 0, T0 = performance.now() * 0.001, dir = [0.05, -1.5, 0.35 + p.vz * 0.012];
-        for (let i = 0; i < 620; i++) {
+        for (let i = 0; i < Q.rain; i++) {
           const a = hash(i + 1), b = hash(i + 801), c = hash(i + 1601), H0 = Math.max(30, cy + 6 - (cam.mode === "fall" ? GROUND : 0)), f = (a + T0 * (1.1 + b * 0.5)) % 1;
           if (near && Math.hypot((b - 0.5) * 60 + cam.f[0] * 12, (c - 0.5) * 60 + cam.f[2] * 22) < near) continue;   // 차 안에는 비가 내리지 않는다
           sprite(cx + (b - 0.5) * 60 + cam.f[0] * 12, cy + 6 - f * H0, cz + (c - 0.5) * 60 + cam.f[2] * 22 , 0.018, 0.7, 0.8, 0.95, 0.75, dir[0], dir[1], dir[2], 2);
@@ -1212,12 +1232,12 @@ void main(){
         gl.disable(gl.BLEND); gl.depthMask(true); gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(emptyVao);
       };
       let u, rects = null;
-      if (first) {                                                // 거울에 비칠 뒤쪽: 룸미러는 매번, 옆거울은 번갈아 그린다
+      if (first) {                                                // 거울에 비칠 뒤쪽: 룸미러는 매번, 옆거울은 번갈아 그린다. 화질을 낮추면 셋을 돌아가며 그린다
         const M = mirrorBuffer(), rear = (pos, yaw, pitch, fov, asp) => { const e = cam.W3(pos), a = cam.dir + yaw, v = lookAt(e, [e[0] - Math.sin(a), e[1] + pitch, e[2] + Math.cos(a)], [0, 1, 0]), tn = Math.tan(fov / 2); return { p: e, r: v.r, u: v.u, f: v.f, tan: [tn * asp, tn], vp: mul(perspective(fov, asp, 0.3, 900), v.m) }; };
-        const keep = (k) => IN_MIRROR[k] || k.startsWith("car_"); fx.turn = (fx.turn || 0) + 1; fx.mirrorOk = fx.mirrorOk && fx.lastFirst === fx.turn - 1; rects = mirrorRects();
+        const keep = (k) => IN_MIRROR[k] || k.startsWith("car_"); fx.turn = (fx.turn || 0) + 1; fx.mirrorOk = fx.mirrorOk && fx.lastFirst === fx.turn - 1; rects = mirrorRects(); const turn = fx.turn % (Q.mirror === 2 ? 6 : 3);
         gl.bindFramebuffer(gl.FRAMEBUFFER, M.f); gl.enable(gl.SCISSOR_TEST);
-        const jobs = [[MROOM, rear([0, 1.24, 0.6], 0, -0.045, 0.30, 3.9)]], sides = [[MSIDE[0], () => rear([-1.05, 1.0, -0.4], -0.14, -0.07, 0.40, 1.356)], [MSIDE[1], () => rear([1.05, 1.0, -0.4], 0.14, -0.07, 0.40, 1.356)]];
-        for (let q = 0; q < 2; q++) if (!fx.mirrorOk || q === fx.turn % 2) jobs.push([sides[q][0], sides[q][1]()]);
+        const jobs = Q.mirror && fx.mirrorOk && turn !== 0 ? [] : [[MROOM, rear([0, 1.24, 0.6], 0, -0.045, 0.30, 3.9)]], sides = [[MSIDE[0], () => rear([-1.05, 1.0, -0.4], -0.14, -0.07, 0.40, 1.356)], [MSIDE[1], () => rear([1.05, 1.0, -0.4], 0.14, -0.07, 0.40, 1.356)]];
+        for (let q = 0; q < 2; q++) if (!fx.mirrorOk || (Q.mirror ? turn === (Q.mirror === 2 ? 2 : 1) * (q + 1) : q === fx.turn % 2)) jobs.push([sides[q][0], sides[q][1]()]);
         for (const [q, c] of jobs) { gl.viewport(q[0], q[1], q[2], q[3]); gl.scissor(q[0], q[1], q[2], q[3]); gl.clear(gl.DEPTH_BUFFER_BIT); view(c, keep); }
         gl.disable(gl.SCISSOR_TEST); fx.mirrorOk = true; fx.lastFirst = fx.turn;
       } else fx.mirrorOk = false;
@@ -1248,7 +1268,7 @@ void main(){
         const gl0 = S.menu ? 0 : (S.glare || 0) * (opt.soft ? 0.42 : 1), on = driving(S), mud = new Float32Array(20), mc = new Float32Array(15), k = first ? 1 : 0.55;
         if (on) S.mud.slice(0, 5).forEach((m, i) => { const e = m.t / m.life; mud.set([0.5 + m.x * (first ? 0.62 : 0.78), (first ? 0.44 : 0.5) + (m.y - 0.35) * (first ? 0.55 : 1.2) - e * e * 0.16, m.r * k * Math.min(1, 0.4 + m.t * 9), Math.min(1, (1 - e) * 2.5)], i * 4); mc.set([[0.88, 0.86, 0.80], [0.93, 0.52, 0.10], [0.36, 0.20, 0.10]][m.look] || [0.4, 0.25, 0.1], i * 3); });
         gl.uniform1f(u.u_glare, on ? gl0 : 0); gl.uniform1f(u.u_after, on ? fx.after * (opt.soft ? 0.4 : 1) : 0); gl.uniform1f(u.u_smoke, on ? S.smoke || 0 : 0); gl.uniform1f(u.u_first, first ? 1 : 0); gl.uniform1f(u.u_asp, cw / ch); gl.uniform1f(u.u_time, t); gl.uniform2fv(u.u_gp, g1); gl.uniform2fv(u.u_gp2, g2); gl.uniform4fv(u.u_mud, mud); gl.uniform3fv(u.u_mudC, mc); }
-      gl.uniform1f(u.u_blur, cam.blur); gl.uniform1f(u.u_flash, fx.flash); gl.uniform1f(u.u_exp, E.exp); gl.uniform1f(u.u_bloom, 0.30); gl.uniform3fv(u.u_tint, E.tint);
+      gl.uniform1f(u.u_blur, cam.blur); gl.uniform1f(u.u_flash, fx.flash * dimmed()); gl.uniform1f(u.u_exp, E.exp); gl.uniform1f(u.u_bloom, 0.30); gl.uniform3fv(u.u_tint, E.tint);
       gl.uniform1f(u.u_rage, S.phase === "rage" ? 0.55 + 0.25 * Math.sin(performance.now() * 0.006) : S.phase === "argue" ? S.rage / 260 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
     }
@@ -1256,7 +1276,8 @@ void main(){
     return {
       gl, render, project, pick, opt, mirrorRects, isFirst: () => cam.mode === "first", stepCamera: (S, dt) => camera(S, 1, dt), onEvent, updateFx, updateReal, reset, cam, fx,
       setScale(s) { scale = clamp(s, 0.5, 1); }, getScale: () => scale,
-      stats: () => { let tris = 0; for (const k in meshes) tris += meshes[k].n * meshes[k].count / 3; return { tris: Math.round(tris), particles: pn, w: W, h: H, scale, hdr, error: gl.getError() }; }
+      setQuality(level, s) { Q = QUALITY[clamp(level | 0, 0, 2)]; scale = clamp(s === undefined ? 1 : s, 0.5, 1); makeShadow(Q.sh); },
+      stats: () => { let tris = 0; for (const k in meshes) tris += meshes[k].n * meshes[k].count / 3; return { tris: Math.round(tris), particles: pn, w: W, h: H, scale, level: QUALITY.indexOf(Q), shadow: SH, samples: msNow, hdr, error: gl.getError() }; }
     };
   }
   window.Render = { create };
