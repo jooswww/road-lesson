@@ -17,10 +17,10 @@
   const gang = () => S.behavior === "gang";
 
   // ------------------------------------------------------------------ 저장 (실패해도 게임은 동작)
-  const KEY = "road-lesson-v1"; let save = { grades: {}, best: {}, muted: false, sub: "normal", view: "top", soft: false, ctrl: "slide", gas: true, lefty: false, vib: true, q: "auto" };
+  const KEY = "road-lesson-v1"; let save = { grades: {}, best: {}, muted: false, sub: "normal", view: "top", soft: false, ctrl: "slide", gas: true, lefty: false, vib: true, q: "auto", level: "hard" };
   // 예전 기록에 없는 설정은 기본값으로 채운다.
   const plain = (o) => (o && typeof o === "object" && !Array.isArray(o) ? o : {});
-  try { const d = JSON.parse(localStorage.getItem(KEY) || "null"); if (d && typeof d === "object") save = { grades: plain(d.grades), best: plain(d.best), muted: !!d.muted, sub: ["normal", "small", "off"].includes(d.sub) ? d.sub : "normal", view: d.view === "first" ? "first" : "top", soft: d.soft === true, ctrl: ["slide", "buttons", "tilt"].includes(d.ctrl) ? d.ctrl : "slide", gas: d.gas !== false, lefty: d.lefty === true, vib: d.vib !== false, q: ["auto", "high", "mid", "low"].includes(d.q) ? d.q : "auto" }; } catch (e) { /* 저장을 못 쓰는 환경 */ }
+  try { const d = JSON.parse(localStorage.getItem(KEY) || "null"); if (d && typeof d === "object") save = { grades: plain(d.grades), best: plain(d.best), muted: !!d.muted, sub: ["normal", "small", "off"].includes(d.sub) ? d.sub : "normal", view: d.view === "first" ? "first" : "top", soft: d.soft === true, ctrl: ["slide", "buttons", "tilt"].includes(d.ctrl) ? d.ctrl : "slide", gas: d.gas !== false, lefty: d.lefty === true, vib: d.vib !== false, q: ["auto", "high", "mid", "low"].includes(d.q) ? d.q : "auto", level: ["normal", "hard", "hell"].includes(d.level) ? d.level : "hard" }; } catch (e) { /* 저장을 못 쓰는 환경 */ }
   const store = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* 무시 */ } };
 
   // ------------------------------------------------------------------ 얼굴 그림
@@ -321,11 +321,11 @@
   function toggleMute() { save.muted = !save.muted; Snd.mute(save.muted); Voice.mute(); $("waves").style.display = save.muted ? "none" : ""; store(); }
   // 설정: 자막, 시점, 눈부심
   const SUB = { normal: "보통", small: "작게", off: "끄기" };
-  const CTRL = { slide: "슬라이드 핸들", buttons: "좌우 버튼", tilt: "기울이기" }, QN = { auto: "자동", high: "높음", mid: "보통", low: "낮음" }, onOff = (v) => (v ? "켬" : "끔");
-  const LABEL = { sub: () => "자막: " + SUB[save.sub], view: () => "시점: " + (save.view === "first" ? "1인칭" : "위에서"), soft: () => "눈부심 약하게: " + onOff(save.soft), ctrl: () => "조작: " + CTRL[save.ctrl], gas: () => "자동 가속: " + onOff(save.gas), lefty: () => "버튼 위치: " + (save.lefty ? "왼손잡이" : "오른손잡이"), vib: () => "진동: " + onOff(save.vib), q: () => "화질: " + QN[save.q], full: () => "전체 화면: " + onOff(!!fullEl()) };
+  const CTRL = { slide: "슬라이드 핸들", buttons: "좌우 버튼", tilt: "기울이기" }, QN = { auto: "자동", high: "높음", mid: "보통", low: "낮음" }, LV = { normal: "보통", hard: "어려움", hell: "매운맛" }, onOff = (v) => (v ? "켬" : "끔");
+  const LABEL = { level: () => "난이도: " + LV[save.level], sub: () => "자막: " + SUB[save.sub], view: () => "시점: " + (save.view === "first" ? "1인칭" : "위에서"), soft: () => "눈부심 약하게: " + onOff(save.soft), ctrl: () => "조작: " + CTRL[save.ctrl], gas: () => "자동 가속: " + onOff(save.gas), lefty: () => "버튼 위치: " + (save.lefty ? "왼손잡이" : "오른손잡이"), vib: () => "진동: " + onOff(save.vib), q: () => "화질: " + QN[save.q], full: () => "전체 화면: " + onOff(!!fullEl()) };
   const fullEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
   function drawSettings() {
-    dirty = true;
+    dirty = true; sim.setLevel(save.level);
     const B = document.body; B.dataset.sub = save.sub; B.dataset.ctrl = save.ctrl; B.classList.toggle("lefty", save.lefty); B.classList.toggle("gas", save.gas); R.opt.view = save.view; R.opt.soft = save.soft; R.opt.lefty = save.lefty; R.opt.gas = save.gas;
     document.querySelectorAll("[data-set]").forEach((b) => setText(b, LABEL[b.dataset.set]()));
     setText($("subMark"), save.sub === "normal" ? "가" : save.sub === "small" ? "가" : "X"); $("subMark").style.fontSize = save.sub === "small" ? "13px" : "19px";
@@ -340,7 +340,8 @@
   function cycleCtrl() { save.ctrl = { slide: "buttons", buttons: "tilt", tilt: "slide" }[save.ctrl]; release(); store(); drawSettings(); if (save.ctrl === "tilt") { Tilt.center(); Tilt.start(); } else Tilt.stop(); }
   function cycleQ() { save.q = { auto: "high", high: "mid", mid: "low", low: "auto" }[save.q]; store(); drawSettings(); quality(true); }
   function toggleFull() { const D = document, E = D.documentElement; try { const p = fullEl() ? (D.exitFullscreen || D.webkitExitFullscreen).call(D) : (E.requestFullscreen || E.webkitRequestFullscreen).call(E, { navigationUI: "hide" }); if (p && p.catch) p.catch(() => toast("이 기기에서는 전체 화면을 쓸 수 없습니다")); } catch (e) { toast("이 기기에서는 전체 화면을 쓸 수 없습니다"); } }
-  const SETS = { sub: cycleSub, view: toggleView, soft: toggleSoft, ctrl: cycleCtrl, gas: flip("gas"), lefty: flip("lefty"), vib: () => { flip("vib")(); buzz(40); }, q: cycleQ, full: toggleFull };
+  function cycleLevel() { save.level = { normal: "hard", hard: "hell", hell: "normal" }[save.level]; store(); drawSettings(); }
+  const SETS = { level: cycleLevel, sub: cycleSub, view: toggleView, soft: toggleSoft, ctrl: cycleCtrl, gas: flip("gas"), lefty: flip("lefty"), vib: () => { flip("vib")(); buzz(40); }, q: cycleQ, full: toggleFull };
   document.querySelectorAll("[data-set]").forEach((b) => b.addEventListener("click", () => { b.blur(); Snd.start(); Snd.play({ type: "click" }); SETS[b.dataset.set](); dirty = true; }));
   for (const t of ["fullscreenchange", "webkitfullscreenchange"]) document.addEventListener(t, () => { drawSettings(); layout(); });
   if (!(document.fullscreenEnabled || document.webkitFullscreenEnabled)) document.querySelectorAll('[data-set="full"]').forEach((b) => b.classList.add("hidden"));

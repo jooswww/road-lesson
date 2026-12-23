@@ -48,8 +48,15 @@
     trash: { setup: 3.2, warn: 0.65, go: 1.9 }, cargo: { setup: 3.4, warn: 0.70, go: 2.3 }, squeeze: { setup: 3.8, warn: 0.90, go: 1.1 },
     smoke: { setup: 3.6, warn: 0.60, go: 2.4 }, spin: { setup: 3.4, warn: 0.70, go: 0.75 }
   };
-  const OPEN_MISS = 1.6, OPEN_HIT = 1.4, OPEN_TIRED = 2.0, OPEN_DAMAGE = 2.0, GUARD = 0.42;   // GUARD = 자세를 잡고 있는 상대에게 주는 피해
+  const OPEN_MISS = 1.5, OPEN_HIT = 1.2, OPEN_TIRED = 1.8, OPEN_DAMAGE = 2.0, GUARD = 0.42;   // GUARD = 자세를 잡고 있는 상대에게 주는 피해
 
+  // 난이도 [첫 스테이지, 마지막 스테이지]. hold = 상대가 받는 피해(낮을수록 오래 버팀), bite = 상대 공격의 피해, pace = 공격 간격, dodge = 회피 확률 추가,
+  // cost = 회피에 드는 기력, ease = 이 시간(초)이 지나면 상대가 조금씩 약해진다. par = 빠른 해결 점수의 기준 시간 배율
+  const LEVELS = {
+    normal: { hold: [0.95, 0.85], bite: [1, 1.1], pace: [1, 0.95], dodge: [0, 0.03], cost: [1, 1], ease: 30, par: 1.8 },
+    hard:   { hold: [0.78, 0.66], bite: [1.2, 1.4], pace: [0.9, 0.78], dodge: [0.05, 0.08], cost: [0.95, 0.85], ease: 45, par: 1.6 },
+    hell:   { hold: [0.62, 0.5], bite: [1.4, 1.7], pace: [0.8, 0.68], dodge: [0.1, 0.12], cost: [0.88, 0.8], ease: 60, par: 2 }
+  };
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const sign = (v) => (v < 0 ? -1 : 1);
 
@@ -279,7 +286,7 @@
     function startArgue() { S.lineIndex = -1; S.linesDone = false; S.rage = Math.max(S.rage, 30); S.rageFrom = S.rage; setPhase("argue"); nextLine(); }
     function startRage(reset) {
       if (reset) placeCars(true);
-      S.rage = 100; S.timeScale = 1; S.rageTime = 0; S.boost = 1; S.hp = 100;
+      tune(); S.rage = 100; S.timeScale = 1; S.rageTime = 0; S.boost = 1; S.hp = 100;
       S.linesDone = true; S.combo = 0; S.comboT = 0;
       S.npc.timer = 0; S.npc.goal = undefined; S.npc.stT = 0; S.npc.beam = 0; S.npc.high = false; initAi(S.npc);
       for (const f of S.foes) f.sq = null; for (const c of S.traffic) c.sq = null;
@@ -294,11 +301,14 @@
       startRage(true);
       return true;
     }
+    let level = LEVELS[opts.level] ? opts.level : "hard", HARD = {};
+    function tune() { const L = LEVELS[level], k = clamp(S.stageIndex / 9, 0, 1); for (const q in L) HARD[q] = Array.isArray(L[q]) ? L[q][0] + (L[q][1] - L[q][0]) * k : L[q]; }
+    const setLevel = (v) => { if (LEVELS[v]) level = v; tune(); return level; };
     const assist = () => 0.15 * Math.min(3, S.fails);            // 실패할수록 조금씩 쉬워진다
 
     function finish() {
       const time = S.rageTime;
-      const base = 4000, par = 17 / TUNE[S.behavior].tough;     // par = 이 상대를 빨리 끝냈다고 볼 시간
+      const base = 4000, par = 17 * HARD.par / TUNE[S.behavior].tough;     // par = 이 상대를 빨리 끝냈다고 볼 시간
       const timeBonus = Math.round(3000 * clamp(1 - (time - par) / 60, 0, 1));
       const hpBonus = Math.round(S.hp * 20);
       const combo = Math.min(1000, Math.round(S.bonus));
@@ -476,10 +486,10 @@
     function tryDodge(n, kind) {
       const p = S.player, T = TUNE[S.behavior];
       if (n.lockT > 0) return false;
-      if (n.stamina < T.cost) { openUp(n, OPEN_TIRED, "tired"); return true; }
-      const skill = T.skill * (1 - assist()) * (S.rageTime > 40 ? 0.7 : 1);
+      if (n.stamina < T.cost * HARD.cost) { openUp(n, OPEN_TIRED, "tired"); return true; }
+      const skill = Math.min(0.95, T.skill + HARD.dodge) * (1 - assist()) * (S.rageTime > 80 ? 0.7 : 1);
       if (rng() > skill) { n.lockT = 0.9; return false; }        // 방심해서 못 피한다
-      n.stamina -= T.cost; S.dodges++;
+      n.stamina -= T.cost * HARD.cost; S.dodges++;
       const away = sign(n.x - p.x || rng() - 0.5), tries = kind === "side" ? [away] : [away, -away];
       let d = null;
       for (const k of tries) { const x = n.x + k * 3.7; if (inRoad(x) && !occupied(x, n.z, 3.5, n)) { d = { kind: "lane", x }; break; } }
@@ -687,7 +697,7 @@
         case "open": openMove(n, dt, cur); break;
         case "recover":
           n.acc = 20; n.tv = p.vz + 9; n.tx = Math.abs(n.x - p.x) < 2.6 && cur < 6 ? n.x + sign(n.x - p.x || 1) * 2 : n.x; if (!inRoad(n.tx)) n.tx = n.x;
-          if (n.aiT > 0.9) { setAi(n, "cruise"); n.attackCd = T.attack * (0.8 + rng() * 0.4); }
+          if (n.aiT > 0.9) { setAi(n, "cruise"); n.attackCd = T.attack * HARD.pace * (0.8 + rng() * 0.4); }
           break;
         default: {
           const A = n.atk, th = n.ai === "setup" && !n.sq && !A.counter ? threat(n) : "";   // 피한 직후의 반격은 끝까지 밀고 나간다
@@ -790,8 +800,8 @@
       if (v.mode !== "breaking" && (v.x - lim) * side > 0) {
         const spd = Math.max(0, v.vx * side), rage = S.phase === "rage";
         const isP = v.role === "player", foe = v.boss || v.role === "minion";
-        if (rage && (foe || (isP && S.npc.mode === "road")) && gapAt(side, v.z)) { v.mode = "breaking"; v.lostDir = side; if (v.boss) keepPlayer(); }
-        else if (foe && (v.mode === "lost" || (rage && spd > 5 && v.balance < 28))) {
+        if (rage && (foe || (isP && S.npc.mode === "road")) && gapAt(side, v.z) && (!v.boss || v.mode === "lost" || v.balance < 25)) { v.mode = "breaking"; v.lostDir = side; if (v.boss) keepPlayer(); }
+        else if (foe && (v.mode === "lost" || (rage && spd > 6 && v.balance < (v.boss ? 8 : 28)))) {
           v.mode = "breaking"; v.lostDir = side; v.vx = side * Math.max(8.5, spd); breakRail(v, side); if (v.boss) keepPlayer();
         } else if (isP && rage && S.npc.mode === "road" && spd > 12.4) {
           v.mode = "breaking"; v.lostDir = side; breakRail(v, side);
@@ -853,7 +863,7 @@
 
     function damage(v, d, dir) {
       if (v.mode !== "road") return;
-      d *= (1 + assist()) * (1 + clamp((S.rageTime - 20) * 0.1, 0, 3.5));          // 오래 걸리면 점점 쉽게
+      d *= (v.boss ? HARD.hold : 1) * (1 + assist()) * (1 + clamp((S.rageTime - HARD.ease) * 0.05, 0, 2));   // 오래 걸리면 조금씩 쉽게
       v.balance = Math.max(0, v.balance - d);
       if (v.balance <= 0) knockOut(v, dir);
     }
@@ -871,7 +881,7 @@
     const openMul = (n) => (n.boss && n.ai === "open" ? OPEN_DAMAGE : n.boss ? GUARD : 1);
     const going = (n, type) => !!n.boss && n.ai === "go" && !!n.atk && n.atk.type === type;
     function pit(p, n) {                                         // 뒤 모서리를 밀려 차가 돈다
-      n.atk.hit++; p.spinT = 1.5; p.spinDir = -n.atk.side; p.spinV += p.spinDir * 3; hurt(5); emit("pit", { x: p.x, z: p.z });
+      n.atk.hit++; p.spinT = 1.5; p.spinDir = -n.atk.side; p.spinV += p.spinDir * 3; hurt(5 * HARD.bite); emit("pit", { x: p.x, z: p.z });
     }
 
     function countHit(v, d) {
@@ -891,7 +901,7 @@
       const ox = p.hw + n.hw - Math.abs(dx), oz = p.hl + n.hl - Math.abs(dz);
       if (ox <= 0 || oz <= 0) return;
       const rage = S.phase === "rage", tough = n.boss ? TUNE[S.behavior].tough : 1;
-      const weak = 1 + 0.8 * (1 - n.balance / 100);               // 버티기가 줄수록 더 크게 밀린다
+      const weak = n.boss ? 0.7 + 0.7 * (1 - n.balance / 100) : 1 + 0.8 * (1 - n.balance / 100);   // 버티기가 줄수록 더 크게 밀린다
       const cx = p.x + dx * 0.5, cz = p.z + dz * 0.5;
       if (ox * 1.5 < oz) {                                        // 옆면 충돌
         const s = sign(dx), rel = (p.vx - n.vx) * s, share = rage ? 0.75 : 0.2;
@@ -911,7 +921,7 @@
             damage(n, d, s);
             if (!mine) {
               p.knockT = 0.9;
-              if (going(n, "spin")) pit(p, n); else { hurt(3.5 + Math.min(6, rel * 0.45)); if ((going(n, "ram") || flankHit) && S.npc.atk) S.npc.atk.hit++; }
+              if (going(n, "spin")) pit(p, n); else { hurt((3.5 + Math.min(6, rel * 0.45)) * HARD.bite); if ((going(n, "ram") || flankHit) && S.npc.atk) S.npc.atk.hit++; }
             }
           } else hurt(3);
           emit("hit", { x: cx, y: 0.7, z: cz, power: rel * 1.4, mine, info, nx: s, vz: p.vz, rage });
@@ -942,7 +952,7 @@
           const d = (5 + rel * 0.6 + (boosted ? 3 : 0)) * tough * (mine ? openMul(n) : 0.25);
           if (trap) { n.atk.hit++; p.knockT = 0.9; }
           const info = mine ? countHit(n, d) : null;
-          damage(n, d, dir); hurt(mine ? rel * 0.1 : 3.5 + Math.min(6.5, rel * 0.4));
+          damage(n, d, dir); hurt(mine ? rel * 0.1 : (3.5 + Math.min(6.5, rel * 0.4)) * HARD.bite);
           emit("hit", { x: cx, y: 0.7, z: cz, power: rel, mine, info, nx: 0, vz: p.vz, rage, boosted, trap });
         } else { n.vx += dir * 0.8; hurt(2); emit("hit", { x: cx, y: 0.7, z: cz, power: rel * 0.7, mine, nx: 0, vz: p.vz, rage }); }
       }
@@ -1206,10 +1216,10 @@
     }
 
     startStage(1);
-    return { state: S, startStage, step, setPhase: forcePhase, retry, canArgue, autopilot, attack: forceAttack };
+    return { state: S, startStage, step, setPhase: forcePhase, retry, canArgue, autopilot, attack: forceAttack, setLevel };
   }
 
-  const Sim = { create, LANES, SHOULDER, RAIL_L, RAIL_R, EDGE_L, EDGE_R, GROUND, DT, CARS, TUNE, ATTACKS, ATK, lineDuration, mouseSteer, wheelSteer, slideSteer, tiltAngle, tiltSteer, autoGas, governor };
+  const Sim = { create, LANES, SHOULDER, RAIL_L, RAIL_R, EDGE_L, EDGE_R, GROUND, DT, CARS, TUNE, ATTACKS, ATK, LEVELS, lineDuration, mouseSteer, wheelSteer, slideSteer, tiltAngle, tiltSteer, autoGas, governor };
   root.Sim = Sim;
   if (typeof module !== "undefined" && module.exports) module.exports = Sim;
 })(typeof window !== "undefined" ? window : globalThis);
